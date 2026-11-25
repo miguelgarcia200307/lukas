@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prueba · Transferencia entre cuentas por voz</title>
+<script type="importmap">{ "imports": { "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/+esm": "./fixtures/supabase-stub.js" } }</script>
+<link rel="stylesheet" href="../../css/tokens.css"><link rel="stylesheet" href="../../css/base.css">
+<link rel="stylesheet" href="../../css/components.css"><link rel="stylesheet" href="../../css/views.css"><link rel="stylesheet" href="../../css/animations.css">
+<style>#results { display: none; }</style>
+</head><body><div class="proposals" id="box" style="padding:16px"></div><div id="toast-root"></div><pre id="results"></pre>
+<script type="module">
+// Tarjeta "Transferencia entre cuentas" de la hoja de voz (la corre scripts/ui-tests/run.mjs): se pinta, se edita,
+// se valida y se guarda como un movimiento tipo transfer con cuenta de origen y destino.
+const results = [];
+const check = (name, ok, extra = '') => results.push({ name, ok: !!ok, extra: String(extra) });
+const done = () => { document.getElementById('results').textContent = 'RESULTS:' + JSON.stringify(results); };
+window.addEventListener('error', (e) => { check('sin errores de JS', false, e.message); done(); });
+try {
+  const calls = [];
+  window.__rpc = (fn, args) => { calls.push([fn, args]); return fn === 'create_transactions' ? args.p_rows.map((r) => r.id) : null; };
+  const { state } = await import('../../js/state.js');
+  state.accounts = [
+    { id: 'acc-efectivo', name: 'Efectivo', type: 'cash', archived: false },
+    { id: 'acc-nequi', name: 'Nequi', type: 'wallet', archived: false },
+    { id: 'acc-bancol', name: 'Bancolombia', type: 'bank', archived: false },
+  ];
+  const { renderProposals, bindProposals, validateProposal, saveProposals, summarize } = await import('../../js/voice/proposals.js');
+  const { summaryLine } = await import('../../js/voice/talk.js');
+  const list = [{ kind: 'transfer', account_id: 'acc-bancol', to_account_id: 'acc-nequi', amount: 500000, date: '2026-11-25T10:00:00-05:00', description: 'Transferencia a Nequi' }];
+  const box = document.getElementById('box');
+  box.innerHTML = String(renderProposals(list));
+  bindProposals(box, list, {});
+  const card = box.querySelector('.proposal');
+  check('se pinta la tarjeta de transferencia', card && /Transferencia entre cuentas/.test(card.textContent), card?.textContent.replace(/\s+/g, ' ').slice(0, 80));
+  check('muestra el monto', card?.querySelector('[data-f="amount"]')?.value === '500.000', card?.querySelector('[data-f="amount"]')?.value);
+  const from = card.querySelector('select[data-f="account_id"]'), to = card.querySelector('select[data-f="to_account_id"]');
+  check('origen y destino preseleccionados', from?.value === 'acc-bancol' && to?.value === 'acc-nequi', `${from?.value} → ${to?.value}`);
+  check('aclara que no es gasto ni ingreso', /No cuenta como gasto ni ingreso/.test(card.textContent));
+  check('Lukas lo dice con las dos cuentas', /quinientos mil pesos que pasan de Bancolombia a Nequi/.test(summaryLine(list)), summaryLine(list));
+  check('el resumen lo cuenta como movimiento', summarize(list).noun === 'movimiento', summarize(list).noun);
+  check('válida tal cual', validateProposal(list[0]) === null, validateProposal(list[0]));
+
+  // Misma cuenta en ambos lados → no deja guardar
+  to.value = 'acc-bancol'; to.dispatchEvent(new Event('change', { bubbles: true }));
+  check('no deja la misma cuenta en ambos lados', validateProposal(list[0]) === 'Elige dos cuentas distintas', validateProposal(list[0]));
+  to.value = 'acc-efectivo'; to.dispatchEvent(new Event('change', { bubbles: true }));
+  check('cambiar el destino actualiza la propuesta', list[0].to_account_id === 'acc-efectivo');
+
+  const r = await saveProposals(list, { transcript: 'pasé 500 mil de Bancolombia a efectivo' });
+  const row = calls.find(([fn]) => fn === 'create_transactions')?.[1]?.p_rows?.[0];
+  check('se guarda como transferencia', row?.type === 'transfer' && row.amount === 500000, JSON.stringify(row));
+  check('con origen y destino', row?.account_id === 'acc-bancol' && row?.to_account_id === 'acc-efectivo' && !row?.card_id && !row?.category_id, JSON.stringify(row));
+  check('marcada como de voz con su transcripción', row?.source === 'voice' && /Bancolombia/.test(row?.transcript ?? ''));
+  check('queda guardada y con deshacer', r.count === 1 && list[0]._status === 'saved' && typeof r.undo === 'function');
+  await r.undo();
+  check('deshacer borra el movimiento', calls.some(([fn, a]) => fn === 'delete_transactions' && a.p_ids?.includes(row.id)), JSON.stringify(calls.map(([fn]) => fn)));
+} catch (e) { check('sin excepciones', false, e.stack || e.message); }
+done();
+</script></body></html>

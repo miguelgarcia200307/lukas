@@ -50,7 +50,9 @@ export type Proposal =
   | { kind: "debt_payment"; debt_id: string | null; account_id: string | null; amount: number; mode: "expense" | "transfer"; date: string }
   | { kind: "subscription"; name: string; amount: number; frequency: "weekly" | "monthly" | "yearly"; next_charge_date: string;
       category_id: string | null; payment: Payment }
-  | { kind: "goal_contribution"; goal_id: string | null; account_id: string | null; amount: number; date: string };
+  | { kind: "goal_contribution"; goal_id: string | null; account_id: string | null; amount: number; date: string }
+  /** Plata que pasa entre dos cuentas propias: no es gasto ni ingreso, solo mueve saldos */
+  | { kind: "transfer"; account_id: string | null; to_account_id: string | null; amount: number; date: string; description: string };
 
 export interface QuerySpec { metric: string; from: string; to: string; label: string; category_id: string | null; card_id: string | null; account_id: string | null }
 
@@ -219,6 +221,7 @@ Gasto: {"k":"g","a":monto,"d":"descripción","c":"cat","alt":["cat","cat"],"l":"
 Gasto sin monto (falta el precio): {"k":"g","d":"descripción","c":"cat","alt":["cat","cat"],"l":"lugar","q":"pregunta por el monto"}
 Ingreso: {"k":"i","a":monto,"d":"descripción","c":"cat","alt":["cat","cat"],"p":"cuenta","f":"cuándo"}
 Pago a tarjeta de crédito (no es gasto): {"k":"tc","t":"tarjeta","p":"cuenta de origen","a":monto,"in":intereses}
+Transferencia entre SUS cuentas (no es gasto ni ingreso): {"k":"tr","p":"cuenta de origen","to":"cuenta de destino","a":monto,"f":"cuándo"}
 Cuota de un crédito: {"k":"cr","cr":"crédito","p":"cuenta","a":monto} (sin "a" si no dice el monto)
 Nueva suscripción: {"k":"su","n":"nombre","a":monto,"fr":"m|a|s","c":"cat","p":"cuenta o tarjeta"}
 Aporte a meta de ahorro: {"k":"me","m":"meta","a":monto,"p":"cuenta"}
@@ -239,7 +242,9 @@ REGLAS
 8. Varias cosas en una frase → una línea por cada una (por categoría y lugar). Primero los registros; la "?" al final.
 9. Preguntas como "¿cuánto llevo?" o "¿cuánto debo en la Visa?" son consultas "q": no calcules cifras. "¿Con cuál tarjeta pago hoy?", "¿cuál tarjeta me conviene usar?" → {"k":"q","m":"mejor_tarjeta"}.
 10. Saludo o algo ajeno a finanzas → solo "x" diciendo, amable y breve, qué puedes hacer.
-11. Preguntas y respuestas: cortas, cálidas y naturales, en español colombiano neutro, tuteando, sin emojis.`;
+11. Preguntas y respuestas: cortas, cálidas y naturales, en español colombiano neutro, tuteando, sin emojis.
+12. Mover plata entre SUS propias cuentas es "tr" (nunca gasto, ingreso ni "x"; sí lo puedes registrar): "pasé/transferí/moví/mandé 500 mil de Bancolombia a Nequi", "transferencia interna", "recargué Nequi desde Bancolombia", "saqué 100 mil del cajero" (de su banco a la cuenta de efectivo), "consigné 50 mil en Bancolombia" (del efectivo a esa cuenta). "p" y "to": ids "a…" de sus cuentas; omite el que no diga.
+   "tc" solo si el destino es una tarjeta de crédito ("pagué la Visa", "le aboné a la tarjeta"); si el destino es una cuenta, es "tr" aunque haya una tarjeta del mismo banco. Plata que le manda o transfiere a otra persona es gasto.`;
 
 export const FEWSHOT = `
 EJEMPLOS (ids ilustrativos)
@@ -301,7 +306,11 @@ const METRICS: Record<string, string> = {
   suscripciones: "subscriptions", presupuesto: "budget", metas: "goals", meta: "goals",
 };
 
-export interface ValidateOpts { now: Date; said: number[]; strictAmounts: boolean }
+export interface ValidateOpts {
+  now: Date; said: number[]; strictAmounts: boolean;
+  /** Cuentas de origen/destino que se leyeron en código de la frase (respaldo si el modelo omite "p" o "to") */
+  transfer?: TransferHint | null;
+}
 
 /** Una línea del modelo → propuesta validada con ids reales (o error para reintentar) */
 export function validateLine(rawLine: string, b: Built, o: ValidateOpts, amountOk: (a: number, itemsTotal?: number) => boolean): LineResult {
@@ -388,6 +397,25 @@ export function validateLine(rawLine: string, b: Built, o: ValidateOpts, amountO
       if (!amount) return { type: "question", text: "¿Cuánto le pagaste a la tarjeta?", line };
       if (!card_id) return { type: "question", text: b.cards.length ? "¿A cuál tarjeta le hiciste el pago?" : "Aún no tienes tarjetas registradas. Agrégala en Más → Tarjetas.", line };
       return { type: "proposal", line, proposal: { kind: "card_payment", card_id, account_id: res(x.p, "a") ?? b.defAccount, amount, interest: toInt(x.in), date: toTimestamp(today, null, o.now) } };
+    }
+    case "tr": {
+      const amount = toInt(x.a);
+      // Destino tarjeta de crédito: eso es un pago de tarjeta, no una transferencia entre cuentas
+      const toCard = res(x.to, "t");
+      if (toCard) {
+        if (!amount) return { type: "question", text: "¿Cuánto le pagaste a la tarjeta?", line };
+        return { type: "proposal", line, proposal: { kind: "card_payment", card_id: toCard, account_id: res(x.p, "a") ?? b.defAccount, amount, interest: null, date: toTimestamp(today, null, o.now) } };
+      }
+      const hint = o.transfer;
+      // Lo leído en código completa el extremo que el modelo omitió, y manda si el modelo dejó ambos iguales
+      let from = res(x.p, "a") ?? hint?.from ?? null, to = res(x.to, "a") ?? hint?.to ?? null;
+      if (from && from === to && hint?.from && hint.to && hint.from !== hint.to) { from = hint.from; to = hint.to; }
+      const ends = completeTransfer(b, from, to);
+      if (typeof ends === "string") return { type: "question", text: ends, line };
+      if (!amount) return { type: "question", text: `¿Cuánto pasaste de ${accName(b, ends.from)} a ${accName(b, ends.to)}?`, line };
+      if (o.strictAmounts && !amountOk(amount)) return { type: "invalid", line, error: `el monto ${amount} no coincide con lo que dijo el usuario` };
+      const when = resolveWhen(str(x.f, 60), o.now);
+      return { type: "proposal", line, proposal: transferOf(b, ends.from, ends.to, amount, toTimestamp(when.date, when.time, o.now)) };
     }
     case "cr": {
       const debt_id = res(x.cr, "d") ?? (b.debts.length === 1 ? b.debts[0].id : null);
@@ -594,6 +622,118 @@ export function incomeFallback(text: string, amounts: number[], b: Built, now: D
   };
 }
 
+// ───────────────────────── transferencias entre cuentas propias ─────────────────────────
+export interface TransferHint { from: string | null; to: string | null }
+type Acc = Built["accounts"][number];
+export const accName = (b: Built, id: string | null) => b.accounts.find((a) => a.id === id)?.name ?? "tu cuenta";
+const cashAccount = (b: Built): Acc | null => b.accounts.find((a) => a.type === "cash") ?? null;
+/** La otra cuenta probable cuando solo se sabe un extremo: la única otra, o la cuenta por defecto */
+function otherAccount(b: Built, id: string): string | null {
+  if (b.accounts.length === 2) return b.accounts.find((a) => a.id !== id)!.id;
+  return b.defAccount && b.defAccount !== id && b.accounts.some((a) => a.id === b.defAccount) ? b.defAccount : null;
+}
+/** Completa origen/destino; si no se puede, devuelve la pregunta que hay que hacer */
+export function completeTransfer(b: Built, from: string | null, to: string | null): { from: string; to: string } | string {
+  if (b.accounts.length < 2) return "Para mover plata entre cuentas necesitas al menos dos. Agrega la otra en Más → Cuentas.";
+  if (to && !from) from = otherAccount(b, to);
+  if (from && !to && b.accounts.length === 2) to = otherAccount(b, from);
+  if (!to) return from ? `¿A cuál cuenta pasaste la plata desde ${accName(b, from)}?` : "¿De cuál cuenta a cuál pasaste la plata?";
+  if (!from) return `¿De cuál cuenta salió la plata para ${accName(b, to)}?`;
+  if (from === to) return "¿De cuál cuenta a cuál pasaste la plata?";
+  return { from, to };
+}
+/** Descripción natural: retiro de efectivo, consignación o transferencia */
+export function transferOf(b: Built, from: string, to: string, amount: number, date: string): Proposal {
+  const src = b.accounts.find((a) => a.id === from), dst = b.accounts.find((a) => a.id === to);
+  const description = dst?.type === "cash" && src?.type !== "cash" ? "Retiro de efectivo"
+    : src?.type === "cash" && dst?.type !== "cash" ? `Consignación en ${dst?.name ?? "tu cuenta"}`
+    : `Transferencia a ${dst?.name ?? "tu cuenta"}`;
+  return { kind: "transfer", account_id: from, to_account_id: to, amount, date, description: description.slice(0, 120) };
+}
+/** Línea JSONL equivalente (para el estado de la conversación) */
+export function transferLine(b: Built, from: string | null, to: string | null, amount?: number | null): string {
+  return JSON.stringify({ k: "tr", ...(from && b.toAlias[from] ? { p: b.toAlias[from] } : {}), ...(to && b.toAlias[to] ? { to: b.toAlias[to] } : {}), ...(amount ? { a: amount } : {}) });
+}
+
+const TRANSFER_VERB = /(?<![a-z])(transferi|transfiero|transferencia|transferir|pase|paso|pasar|movi|muevo|mover|mande|envie|traslade|traspase|traspaso|recargue|saque|retire|consigne|deposite|meti)(?![a-z])/;
+const TRANSFER_EXPLICIT = /interna|entre (mis |las |dos )?cuentas|de una cuenta a otra|a mi otra cuenta/;
+const TO_SOMEONE = /(?<![a-z])le (transferi|pase|mande|envie|consigne|deposite|gire)(?![a-z])/;
+const ACC_STOP = new Set(["cuenta", "cuentas", "ahorro", "ahorros", "corriente", "banco", "billetera", "mi", "mis", "de", "del", "la", "el", "los", "las", "y", "en", "tarjeta", "personal", "principal"]);
+const FILLER = new Set(["mi", "mis", "la", "el", "lo", "los", "las", "tu", "su", "plata", "ahorros", "ahorro", "toda", "todo"]);
+const NOUN = new Set(["cuenta", "billetera", "banco", "app", "bolsillo"]);
+const FROM_WORDS = new Set(["de", "desde", "del"]);
+const TO_WORDS = new Set(["a", "al", "para", "pa", "hacia", "en"]);
+const wordRe = (k: string) => new RegExp(`(?<![a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`);
+
+/** Primera mención de cada cuenta en el texto (nombre completo; o una palabra del nombre que no comparta con otra cuenta) */
+function accountMentions(b: Built, f: string): { acc: Acc; at: number; len: number }[] {
+  const toks = (a: Acc) => fold(a.name).replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !ACC_STOP.has(w));
+  const count = new Map<string, number>();
+  for (const a of b.accounts) for (const w of new Set(toks(a))) count.set(w, (count.get(w) ?? 0) + 1);
+  const out: { acc: Acc; at: number; len: number }[] = [];
+  for (const a of b.accounts) {
+    const keys = [fold(a.name).replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(), ...toks(a).filter((w) => count.get(w) === 1),
+      ...(a.type === "cash" ? ["efectivo", "cash"] : [])].filter(Boolean);
+    let best: { at: number; len: number } | null = null;
+    for (const k of keys) {
+      const m = wordRe(k).exec(f);
+      if (m && (!best || m.index < best.at)) best = { at: m.index, len: k.length };
+    }
+    if (best) out.push({ acc: a, ...best });
+  }
+  return out.sort((x, y) => x.at - y.at);
+}
+/** ¿"de" (origen) o "a/en/para" (destino) antes de la mención? Salta "mi", "la", "cuenta de"… */
+function roleBefore(f: string, at: number, acc: Acc): "from" | "to" | null {
+  const words = f.slice(0, at).split(/[^a-z0-9]+/).filter(Boolean).slice(-6).reverse();
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (FILLER.has(w) || NOUN.has(w)) continue;
+    // "cuenta de Bancolombia", "a la de Davivienda" (= a la cuenta de Davivienda)
+    if (w === "de" && (NOUN.has(words[i + 1] ?? "") || /^(la|el)$/.test(words[i + 1] ?? ""))) { i++; continue; }
+    if (FROM_WORDS.has(w)) return "from";
+    // "pagué en efectivo" es el medio de pago, no el destino
+    if (TO_WORDS.has(w)) return w === "en" && acc.type === "cash" ? null : "to";
+    if (/^recargu?e$|^recargar$/.test(w)) return "to"; // "recargué Nequi desde Bancolombia"
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Lee en código una transferencia entre cuentas propias ("pasé 500 mil de Bancolombia a Nequi", "saqué 100 del cajero",
+ * "consigné 50 en Davivienda"). Devuelve null si no lo es: plata que entra de afuera, plata a otra persona o a una tarjeta.
+ */
+export function transferHint(text: string, b: Built): TransferHint | null {
+  const f = fold(text);
+  const explicit = TRANSFER_EXPLICIT.test(f);
+  if (!explicit && !TRANSFER_VERB.test(f)) return null;
+  if (!explicit && (INCOME_RE.test(text) || TO_SOMEONE.test(f))) return null;
+  // A una tarjeta de crédito es pago de tarjeta (lo resuelve "tc")
+  const cardWords = b.cards.flatMap((c) => [c.name, c.nickname ?? ""]).flatMap((n) => fold(n).replace(/[^a-z0-9 ]+/g, " ").split(/\s+/))
+    .filter((w) => w.length >= 3 && !ACC_STOP.has(w) && !b.accounts.some((a) => fold(a.name).split(/\s+/).includes(w)));
+  if (/(?<![a-z])tarjeta|credito(?![a-z])/.test(f) || cardWords.some((w) => wordRe(w).test(f))) return null;
+
+  let from: string | null = null, to: string | null = null;
+  for (const m of accountMentions(b, f)) {
+    // "al Nequi de mi mamá": la cuenta es de otra persona
+    if (/^\s+de\s+(mi|mis|un|una|su|la|el)\s+(?!cuenta|otra)/.test(f.slice(m.at + m.len))) continue;
+    // "a la de Davivienda" con una tarjeta de ese banco: suena a tarjeta
+    if (/(?:^|\s)la de\s*$/.test(f.slice(0, m.at)) && b.cards.some((c) => c.bank && fold(c.bank) === fold(m.acc.name))) return null;
+    const role = roleBefore(f, m.at, m.acc);
+    if (role === "from" && !from && m.acc.id !== to) from = m.acc.id;
+    else if (role === "to" && !to && m.acc.id !== from) to = m.acc.id;
+    else if (!role && !from && /(?<![a-z])(saque|retire)(?![a-z])/.test(f)) from = m.acc.id;
+  }
+  const cash = cashAccount(b);
+  // Retiro: "saqué 200 mil del cajero" → del banco al efectivo
+  if (cash && !to && /(?<![a-z])(cajero|retire|retiro|saque)(?![a-z])/.test(f) && from !== cash.id) to = cash.id;
+  // Consignación: "consigné 50 mil en Bancolombia" → del efectivo a esa cuenta
+  if (cash && !from && to && to !== cash.id && /(?<![a-z])(consigne|deposite|meti)(?![a-z])/.test(f)) from = cash.id;
+  if (!to && !(explicit && from)) return null;
+  return { from, to };
+}
+
 // ───────────────────────── respuestas con plantillas ─────────────────────────
 /** Monto dicho en voz: 16000 → "16 mil", 1500000 → "1 millón 500 mil" */
 export function spokenMoney(n: number): string {
@@ -614,12 +754,14 @@ export function recordReply(proposals: Proposal[], b: Built, seed: string): stri
   const txs = proposals.filter((p): p is Tx => p.kind === "transaction");
   const pend = txs.filter((p) => p.pending);
   // Varias categorías o algo pendiente: resumen hablado ("Son dos gastos: 16 mil en mercado, y ¿cuánto te costó el foco?")
-  if (pend.length || (txs.length > 1 && txs.length === proposals.length)) {
+  // (una transferencia junto a otros registros también se lista: sumarla con gastos confundiría)
+  if (pend.length || (txs.length > 1 && txs.length === proposals.length) || (proposals.length > 1 && proposals.some((p) => p.kind === "transfer"))) {
     if (proposals.length === 1 && pend.length === 1) return pend[0].question ?? amountQuestion(pend[0].description);
     const kinds = new Set(txs.map((p) => p.type));
     const noun = kinds.size === 1 && txs.length === proposals.length ? ([...kinds][0] === "income" ? "ingresos" : "gastos") : "movimientos";
     const done = proposals.filter((p) => !(p.kind === "transaction" && p.pending))
-      .map((p) => `${spokenMoney(p.amount)} en ${p.kind === "transaction" ? (b.cats.get(p.category_id ?? "")?.name ?? p.description).toLowerCase() : p.kind === "card_payment" ? "pago de tarjeta" : p.kind === "debt_payment" ? "la cuota" : p.kind === "subscription" ? p.name : "ahorro"}`);
+      .map((p) => p.kind === "transfer" ? `${spokenMoney(p.amount)} de ${accName(b, p.account_id)} a ${accName(b, p.to_account_id)}`
+        : `${spokenMoney(p.amount)} en ${p.kind === "transaction" ? (b.cats.get(p.category_id ?? "")?.name ?? p.description).toLowerCase() : p.kind === "card_payment" ? "pago de tarjeta" : p.kind === "debt_payment" ? "la cuota" : p.kind === "subscription" ? p.name : "ahorro"}`);
     const asks = pend.map((p) => lowerFirst((p.question ?? amountQuestion(p.description)).replace(/^¿\s*y\s+/i, "¿")));
     const list = done.length > 1 ? `${done.slice(0, -1).join(", ")} y ${done[done.length - 1]}` : done[0] ?? "";
     if (!asks.length) return `Son ${countWord(proposals.length)} ${noun}: ${list}. ¿Los guardo así?`;
@@ -643,6 +785,7 @@ export function recordReply(proposals: Proposal[], b: Built, seed: string): stri
         `Listo, ¿guardo ${p.description.toLowerCase()} por ${money(p.amount)}?`,
       ], seed);
     }
+    if (p.kind === "transfer") return `Listo, paso ${money(p.amount)} de ${accName(b, p.account_id)} a ${accName(b, p.to_account_id)}. No cuenta como gasto ni ingreso. ¿Lo guardo?`;
     if (p.kind === "card_payment") return `Listo, pago de ${money(p.amount)} a la ${b.cards.find((c) => c.id === p.card_id)?.name ?? "tarjeta"}. ¿Lo guardo?`;
     if (p.kind === "debt_payment") return `Cuota de ${money(p.amount)} de ${b.debts.find((d) => d.id === p.debt_id)?.name ?? "tu crédito"}. ¿La registro?`;
     if (p.kind === "subscription") return `Nueva suscripción: ${p.name} por ${money(p.amount)} ${p.frequency === "yearly" ? "al año" : p.frequency === "weekly" ? "a la semana" : "al mes"}. ¿La guardo?`;
@@ -656,7 +799,7 @@ export function recordReply(proposals: Proposal[], b: Built, seed: string): stri
   ], seed);
 }
 
-export const OUT_OF_SCOPE = "Puedo ayudarte a anotar gastos e ingresos, pagos de tarjeta, cuotas, suscripciones y ahorros, y contarte cómo van tus cuentas. ¿Qué quieres registrar?";
+export const OUT_OF_SCOPE = "Puedo ayudarte a anotar gastos e ingresos, transferencias entre tus cuentas, pagos de tarjeta, cuotas, suscripciones y ahorros, y contarte cómo van tus cuentas. ¿Qué quieres registrar?";
 
 type Row = (string | number | null)[];
 /** Respuesta a una consulta con los datos calculados en SQL (sin segunda llamada al LLM) */

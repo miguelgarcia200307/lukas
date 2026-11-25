@@ -212,7 +212,7 @@ export function grade(c, r, names) {
   // montos
   const expAmounts = e.amountsAny ?? [[
     ...(e.tx ?? []).map((t) => t.amount).filter((a) => a !== '*'),
-    ...['card_payment', 'debt_payment', 'subscription', 'goal_contribution'].filter((k) => e[k]?.amount).map((k) => e[k].amount),
+    ...['card_payment', 'debt_payment', 'subscription', 'goal_contribution', 'transfer'].filter((k) => e[k]?.amount).map((k) => e[k].amount),
   ]];
   if (e.intent !== 'query' && !(e.intent === 'unknown')) checks.amounts = expAmounts.some((list) => sameList(list, amounts));
   else checks.amounts = amounts.length === 0;
@@ -274,6 +274,7 @@ export function grade(c, r, names) {
   }
   if (e.debt_payment) { const p = r.proposals.find((x) => x.kind === 'debt_payment'); checks.fields = !!p && names.debt[p.debt_id] === e.debt_payment.debt; }
   if (e.subscription) { const p = r.proposals.find((x) => x.kind === 'subscription'); checks.fields = !!p && new RegExp(e.subscription.name, 'i').test(p.name) && p.frequency === e.subscription.frequency; }
+  if (e.transfer) { const p = r.proposals.find((x) => x.kind === 'transfer'); checks.fields = !!p && names.acc[p.account_id] === e.transfer.from && names.acc[p.to_account_id] === e.transfer.to; }
   if (e.goal_contribution) { const p = r.proposals.find((x) => x.kind === 'goal_contribution'); checks.fields = !!p && names.goal[p.goal_id] === e.goal_contribution.goal; }
   if (e.query) {
     const q = r.query ?? {};

@@ -2,8 +2,8 @@
 // Sin APIs de Deno: lo usan la Edge Function y el banco de pruebas en Node.
 import { amountSupported, normalizeText } from "./normalize.ts";
 import {
-  amountQuestion, askedItem, type Built, buildMessages, canMerge, incomeFallback, mergeTransactions, OUT_OF_SCOPE, parseState, pendingFromQuestion,
-  type Proposal, type QuerySpec, queryReply, recordReply, validateLine,
+  accName, amountQuestion, askedItem, bogota, type Built, buildMessages, canMerge, completeTransfer, incomeFallback, mergeTransactions, OUT_OF_SCOPE, parseState,
+  pendingFromQuestion, type Proposal, type QuerySpec, queryReply, recordReply, toTimestamp, transferHint, transferLine, transferOf, validateLine,
 } from "./brain.ts";
 import { type ChatMsg, GroqError, orderModels, shouldFallback, streamChat, type Usage } from "./llm.ts";
 
@@ -57,6 +57,8 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
   const said = [...norm.numbers, ...(prev?.said ?? [])];
   const singleUser = (m: string) => m.startsWith("qwen/");
   const amountOk = (a: number, itemsTotal?: number) => amountSupported(a, said, itemsTotal);
+  // Transferencia entre cuentas propias leída en código (respaldo si el modelo la confunde o la rechaza)
+  const hint = transferHint(norm.text, o.built);
 
   const proposals: Proposal[] = [];
   const goodLines: string[] = [];
@@ -85,7 +87,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     handleOne(raw, final);
   };
   const handleOne = (line: string, final: boolean) => {
-    const r = validateLine(line, o.built, { now, said, strictAmounts: !final }, amountOk);
+    const r = validateLine(line, o.built, { now, said, strictAmounts: !final, transfer: hint }, amountOk);
     if (r.type === "proposal") {
       const p = r.proposal;
       if (final && p.kind === "transaction" && !p.pending && !amountOk(p.amount, p.items.reduce((s, i) => s + Math.round(i.qty * i.unit_amount), 0) || undefined)) {
@@ -171,6 +173,35 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
   if (merged.length !== proposals.length) {
     proposals.splice(0, proposals.length, ...merged);
     o.emit("replace", { proposals });
+  }
+
+  // Transferencia entre cuentas propias que el modelo tomó como pago de tarjeta, gasto o ingreso, o que rechazó:
+  // si en la frase hay origen/destino claros entre SUS cuentas, se corrige en código (cero tokens)
+  if (!query && hint?.to && !proposals.some((p) => p.kind === "transfer")) {
+    const amounts = norm.amounts.length ? norm.amounts : norm.numbers.filter((n) => n >= 1000);
+    const wrong = proposals.find((p) => p.kind === "card_payment");
+    const free = amounts.filter((a) => !proposals.some((p) => p.amount === a));
+    const amount = wrong?.amount ?? (amounts.length === 1 ? amounts[0] : free.length === 1 ? free[0] : null);
+    const ends = completeTransfer(o.built, hint.from, hint.to);
+    const recorded = (p: Proposal) => p.kind === "card_payment" || (p.kind === "transaction" && !p.pending);
+    if (amount && typeof ends !== "string") {
+      const replaced = proposals.find((p) => recorded(p) && p.amount === amount) as { date: string } | undefined;
+      const keep = proposals.filter((p) => !(recorded(p) && p.amount === amount));
+      // Conserva la fecha que ya se había resuelto ("ayer", "el sábado"); si no, hoy
+      const t = transferOf(o.built, ends.from, ends.to, amount, replaced?.date ?? toTimestamp(bogota(now).date, null, now));
+      proposals.splice(0, proposals.length, ...keep, t);
+      o.emit("replace", { proposals });
+      // Estado de la conversación: fuera la línea equivocada (y cualquier "tr" incompleta), dentro la transferencia
+      const wrongLine = (l: string) => /"k":"tr"/.test(l) || (/"k":"(tc|g|i)"/.test(l) && new RegExp(`"a":${amount}(?![0-9])`).test(l));
+      for (let i = goodLines.length - 1; i >= 0; i--) if (wrongLine(goodLines[i])) goodLines.splice(i, 1);
+      goodLines.push(transferLine(o.built, ends.from, ends.to, amount));
+      question = null; reply = null;
+    } else if (!proposals.length && !amounts.length && !goodLines.some((l) => /"k":"tr"/.test(l))) {
+      // Sin monto: se pregunta por él (o por la cuenta que falte) en vez de rechazarlo
+      question = typeof ends === "string" ? ends : `¿Cuánto pasaste de ${accName(o.built, ends.from)} a ${accName(o.built, ends.to)}?`;
+      reply = null;
+      goodLines.push(transferLine(o.built, hint.from, hint.to));
+    }
   }
 
   // Ingresos explícitos ("me entraron 50 mil", "me consignaron…") se registran sin preguntar

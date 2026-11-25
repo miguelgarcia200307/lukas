@@ -168,7 +168,24 @@ function goalCard(p, i) {
   </article>`;
 }
 
-const RENDER = { transaction: txCard, card_payment: cardPaymentCard, debt_payment: debtCard, subscription: subscriptionCard, goal_contribution: goalCard };
+/** Plata entre dos cuentas propias: no es gasto ni ingreso, solo mueve los saldos */
+function transferCard(p, i) {
+  return html`<article class="proposal" data-i="${i}" style="--i:${i}">
+    <div class="p-top"><span class="tag accent">${icon('swap', { size: 12, stroke: 2.4 })}Transferencia entre cuentas</span>
+      <button class="icon-btn p-discard" data-act="discard" aria-label="Descartar">${icon('x', { size: 18 })}</button></div>
+    <label class="p-amount"><span class="cur">$</span><input data-f="amount" value="${number(p.amount)}" style="width:${number(p.amount).length + 0.6}ch" inputmode="numeric" aria-label="Monto"></label>
+    <div class="p-grid two">
+      <label class="field"><span class="label">Desde</span><select class="input" data-f="account_id">${accountOptions(p.account_id)}</select></label>
+      <label class="field"><span class="label">Hacia</span><select class="input" data-f="to_account_id">${accountOptions(p.to_account_id)}</select></label>
+    </div>
+    <div class="p-meta">
+      <label class="chip p-date">${icon('calendar', { size: 15 })}<input type="datetime-local" data-f="date" value="${toLocalInput(p.date)}" max="${todayISO()}T23:59" aria-label="Fecha y hora"></label>
+    </div>
+    <p class="p-note">${icon('info', { size: 14 })}No cuenta como gasto ni ingreso: solo mueve plata entre tus cuentas.</p>
+  </article>`;
+}
+
+const RENDER = { transaction: txCard, card_payment: cardPaymentCard, debt_payment: debtCard, subscription: subscriptionCard, goal_contribution: goalCard, transfer: transferCard };
 
 /** Una tarjeta (en el contexto de la lista completa, para saber con cuáles se puede unir) */
 export function renderOne(p, i, list) {
@@ -380,6 +397,8 @@ export function validateProposal(p) {
   if (p.kind === 'card_payment' && (!p.card_id || !p.account_id)) return 'Elige la tarjeta y la cuenta';
   if (p.kind === 'debt_payment' && !p.debt_id) return 'Elige el crédito';
   if (p.kind === 'goal_contribution' && !p.goal_id) return 'Elige la meta';
+  if (p.kind === 'transfer' && (!p.account_id || !p.to_account_id)) return 'Elige de qué cuenta a qué cuenta pasó la plata';
+  if (p.kind === 'transfer' && p.account_id === p.to_account_id) return 'Elige dos cuentas distintas';
   if (p.kind === 'subscription' && !p.name?.trim()) return 'Ponle nombre a la suscripción';
   return null;
 }
@@ -426,6 +445,13 @@ export async function saveProposals(list, { transcript } = {}) {
       undos.push(() => deleteSubscription(row.id));
     } else if (p.kind === 'goal_contribution') {
       await contribute({ goalId: p.goal_id, amount: p.amount, accountId: p.account_id || null, date: p.date });
+    } else if (p.kind === 'transfer') {
+      const to = state.accounts.find((a) => a.id === p.to_account_id)?.name;
+      const { ids } = await createTransactions([{
+        type: 'transfer', amount: p.amount, occurred_at: p.date, description: p.description?.trim() || `Transferencia a ${to ?? 'otra cuenta'}`,
+        category_id: null, account_id: p.account_id, to_account_id: p.to_account_id, source: 'voice', transcript: transcript ?? null,
+      }]);
+      undos.push(() => deleteTransactions(ids));
     }
     p._status = 'saved';
     count++;

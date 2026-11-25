@@ -64,6 +64,8 @@ export function stripVocative(input: string): string {
   return lead !== s ? out.charAt(0).toUpperCase() + out.slice(1) : out;
 }
 // Palabras tras las que "luca(s)" es el nombre y no plata ("gracias Lucas", "sí, Lucas")
+// "un palo de …" que sí es plata (de una cuenta, de un concepto de plata); "un palo de escoba" no
+const PALO_MONEY_DE = /^(mi|mis|tu|su|nequi|daviplata|bancolombia|davivienda|efectivo|ahorros?|cuenta|arriendo|deuda|prima|sueldo|salario|quincena|credito|prestamo|plata|cesantias|liquidacion|banco)$/;
 const NAME_BEFORE = new Set(["oye", "hola", "ey", "hey", "gracias", "si", "no", "listo", "dale", "bueno", "mira", "ok", "vale", "perfecto", "chao"]);
 
 /**
@@ -161,7 +163,10 @@ export function normalizeText(input: string): Normalized {
         // "2 barras de chocolate", "un palo de escoba": no es dinero si sigue "de" + palabra (no cifra)
         if ((f === "barra" || f === "barras" || f === "palo" || f === "palos") && toks[nextWord(j)]?.f === "de") {
           const k2 = nextWord(nextWord(j));
-          if (toks[k2] && !isNumTok(toks[k2])) break;
+          // …salvo "medio palo de…" o "un palo de Bancolombia / de mi cuenta / de arriendo": ahí sí es plata
+          const moneyDe = (f === "palo" || f === "palos") && toks[k2]?.kind === "word"
+            && (current === 0.5 || PALO_MONEY_DE.test(toks[k2].f) || /^[A-ZÁÉÍÓÚÑ]/.test(toks[k2].raw.trimStart()));
+          if (toks[k2] && !isNumTok(toks[k2]) && !moneyDe) break;
         }
         if (!any && !(f in SLANG)) break;
         // Jerga después de una unidad o de un monto ya completo ("320 mil Lucas", "320.000 Lucas"): no multiplica
@@ -181,7 +186,8 @@ export function normalizeText(input: string): Normalized {
       break;
     }
 
-    if (!any || onlyArticle && !money) { out.push(t.raw); i++; continue; }
+    // "medio" que al final no fue de ninguna unidad de plata no es un número
+    if (!any || onlyArticle && !money || (!money && !digitsMoney && current % 1 !== 0)) { out.push(t.raw); i++; continue; }
 
     // "un millón doscientos" (sin "mil") = 1.200.000
     if (afterMillion && !milAfterMillion && current > 0 && current < 1000) current *= 1000;

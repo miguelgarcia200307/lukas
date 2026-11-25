@@ -1,6 +1,6 @@
 // Frases habladas de Lukas generadas con plantillas (cero tokens): cortas (1–2 frases), variadas, en español
 // colombiano y con los montos dichos como se hablan ("dieciséis mil pesos", no "$16.000").
-import { categoryById } from '../state.js';
+import { state, categoryById } from '../state.js';
 
 const U = ['cero', 'un', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce', 'trece', 'catorce', 'quince',
   'dieciséis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte', 'veintiún', 'veintidós', 'veintitrés', 'veinticuatro', 'veinticinco',
@@ -48,6 +48,10 @@ function where(p) {
   if (p.kind === 'card_payment') return 'de pago a la tarjeta';
   if (p.kind === 'debt_payment') return 'de cuota del crédito';
   if (p.kind === 'subscription') return `de ${p.name}`;
+  if (p.kind === 'transfer') {
+    const acc = (id) => state.accounts.find((a) => a.id === id)?.name ?? 'tu cuenta';
+    return `que pasan de ${acc(p.account_id)} a ${acc(p.to_account_id)}`;
+  }
   return 'para tu meta';
 }
 /** Pregunta por el monto pendiente, sin "¿Y" si es lo primero que se dice */
