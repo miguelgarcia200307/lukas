@@ -1,8 +1,9 @@
 // Renderizador de accesorios de Lukas. Los ítems viven DENTRO del grupo animado del cuerpo (nunca como capas HTML):
 // heredan la respiración, el estiramiento y aplastamiento, los saltos y la mirada. Tres capas por slot:
-//   atrás (detrás del cuerpo) → piel (recortada con la silueta exacta, debajo de la boca y los ojos) → adelante.
+//   atrás (detrás del cuerpo) → piel (recortada con la silueta exacta, debajo de la boca y los ojos; trajes, máscaras,
+//   vello y detalles, con la luz del cuerpo reaplicada encima y las sombras de contacto de lo de adelante) → adelante.
 // Cada pieza va en el marco del cuerpo o de la cara, con un desplazamiento por slot (gafas siguen a los ojos, vello a la
-// boca). Movimiento secundario propio (resortes, hélice, destellos…) solo con transform y opacity, y entradas/salidas.
+// boca); las piezas `mascara` de un sombrero van en la piel pero con el marco de la cara (antifaz de una capucha). Movimiento secundario propio (resortes, hélice, destellos…) solo con transform y opacity, y entradas/salidas.
 // Lo usan: el motor SVG (attachEngine, todas las <lukas-orb>), el orbe del Inicio (hero-look.js) y las miniaturas (lookSvg).
 import { SLOTS, isClassic } from './store.js';
 import { BY_ID, colorOf, shades, describe } from './catalog.js';
@@ -26,13 +27,14 @@ export const LOOK_BOX = { x: -12, size: 144 };
 
 // Orden de dibujo por capa (de atrás hacia adelante)
 const ORDER = {
-  atras: ['extras', 'cuello', 'gafas', 'cabello', 'cabeza'],
-  sombra: ['cuello', 'cabeza', 'cabello', 'gafas', 'extras'],
-  piel: ['cara', 'vello', 'gafas'],
-  adelante: ['gafas', 'cuello', 'cabello', 'cabeza', 'extras'],
+  atras: ['extras', 'cuello', 'traje', 'gafas', 'cabello', 'cabeza'],
+  sombra: ['traje', 'cuello', 'cabeza', 'cabello', 'gafas', 'extras'],
+  piel: ['cabello', 'cabeza', 'traje', 'cara', 'vello', 'gafas'],
+  adelante: ['traje', 'gafas', 'cuello', 'cabello', 'cabeza', 'extras'],
 };
-const ENTRY = { cabeza: 'cae', cabello: 'cae', cuello: 'desliza' };
-const ANCHOR = { cabeza: [60, 28], cabello: [60, 30], gafas: [60, 55], vello: [60, 70], cara: [60, 64], cuello: [60, 84], extras: [60, 50] };
+const ENTRY = { cabeza: 'cae', cabello: 'cae', cuello: 'desliza', traje: 'desliza' };
+const ANCHOR = { cabeza: [60, 28], cabello: [60, 30], gafas: [60, 55], vello: [60, 70], cara: [60, 64], cuello: [60, 84], extras: [60, 50], traje: [60, 80] };
+const SKIN_SLOTS = new Set(['vello', 'cara', 'traje']);
 
 // Variables de color → style (los atributos de presentación no resuelven var() en todos los navegadores)
 function varsToStyle(markup) {
@@ -65,7 +67,8 @@ export function plan(cfg, tier = 'medio') {
     const hiders = items.filter((o) => o !== it && o.ocultaSlots.includes(it.slot));
     let v = null;
     if (hiders.length) {
-      if (!it.varianteCon || !hiders.every((o) => it.varianteCon[o.slot])) continue;
+      // Capuchas y máscaras completas lo tapan todo (ni patillas ni pelo largo asoman)
+      if (hiders.some((o) => o.ocultaCompleto) || !it.varianteCon || !hiders.every((o) => it.varianteCon[o.slot])) continue;
       v = it.varianteCon[hiders[0].slot];
     }
     out.push({ item: it, v, key: `${it.slot}:${it.id}:${v ?? ''}` });
@@ -73,21 +76,23 @@ export function plan(cfg, tier = 'medio') {
   return out;
 }
 
-/** Piezas por capa de un ítem: [{ capa, marco, markup }] */
+/** Piezas por capa de un ítem: [{ capa, marco, shift, markup }]. shift: slot cuyo desplazamiento sigue la pieza. */
 function pieces(item, v, mini, idBase) {
   const out = [];
   const p = item.piezas;
-  const skin = item.slot === 'vello' || item.slot === 'cara';
-  const add = (capa, fn, key) => {
+  const skin = SKIN_SLOTS.has(item.slot);
+  const add = (capa, fn, key, marco = item.marco, shift = item.slot) => {
     if (!fn) return;
     const id = `${idBase}${key}`;
     const body = fn(helpers(id, mini, v));
-    if (body) out.push({ capa, marco: item.marco, markup: varsToStyle(`<defs>${gradDefs(id)}</defs>${body}`) });
+    if (body) out.push({ capa, marco, shift, markup: varsToStyle(`<defs>${gradDefs(id)}</defs>${body}`) });
   };
   add('atras', p.atras, 'a');
   if (!mini) add('sombra', p.sombra, 's');
-  add(skin ? 'piel' : 'adelante', p.adelante, 'f');
   add('piel', p.piel, 'p');
+  add('piel', p.mascara, 'k', 'cara', 'gafas');
+  add(skin ? 'piel' : 'adelante', p.adelante, 'f');
+  add('adelante', p.encima, 'e');
   return out;
 }
 
@@ -126,9 +131,10 @@ export class LookLayer {
     // Piel: recortada con la silueta; sombras de contacto, ítems y la luz/sombra del cuerpo reaplicada encima
     this.skinWrap = el('g', { 'clip-path': `url(#${this.a.clipId})` }, skin);
     if (this.a.faceMask) this.skinWrap.setAttribute('mask', `url(#${this.a.faceMask})`);
-    this.g.sombra = pairs(el('g', {}, this.skinWrap), 'sombra');
     this.skinItems = el('g', { id: `${id}si` }, this.skinWrap);
     this.g.piel = pairs(this.skinItems, 'piel');
+    // Sombras de contacto encima de la piel (caen sobre trajes, máscaras y barbas, nunca sobre lo de adelante)
+    this.g.sombra = pairs(el('g', {}, this.skinWrap), 'sombra');
     // Rubor de "tímido": vive en la piel, en el marco de la cara
     this.blushG = el('g', { opacity: 0 }, this.skinItems);
     const bg = el('radialGradient', { id: `${id}bl` }, this.defs);
@@ -175,7 +181,7 @@ export class LookLayer {
       const outer = el('g', { 'data-item': item.id }, this.g[p.capa][item.slot] ?? this.g[p.capa][ORDER[p.capa][0]]);
       const inner = el('g', {}, outer);
       inner.innerHTML = p.markup;
-      els.push({ outer, inner, marco: p.marco, capa: p.capa });
+      els.push({ outer, inner, marco: p.marco, shift: p.shift, capa: p.capa });
     }
     const nodes = [];
     if (!this.mini) {
@@ -233,7 +239,7 @@ export class LookLayer {
       cabello: off.crown ? `translate(0 ${r2(-off.crown)})` : '',
       cuello: off.base ? `translate(0 ${r2(off.base)})` : '',
     };
-    const frameOf = (inst, e) => `${e.marco === 'cara' ? fr.face : fr.body} ${slotT[inst.item.slot] ?? ''}`;
+    const frameOf = (inst, e) => `${e.marco === 'cara' ? fr.face : fr.body} ${slotT[e.shift ?? inst.item.slot] ?? ''}`;
     for (const inst of this.items.values()) {
       if (inst.age < inst.dur) inst.age += dt;
       for (const e of inst.els) e.outer.setAttribute('transform', frameOf(inst, e));
@@ -455,7 +461,7 @@ export function lookSvg(cfg, { tier = 'medio', viewBox = `${LOOK_BOX.x} ${LOOK_B
   for (const { item, v } of plan(cfg, tier)) {
     const vars = styleText(colorVars(cfg, item));
     for (const p of pieces(item, v, tier === 'mini', `${id}${item.slot}`)) {
-      const shift = item.slot === 'gafas' ? ` translate(0 ${r2(-2.5 * simp)})` : item.slot === 'vello' ? ` translate(0 ${r2(1.8 * simp)})` : '';
+      const shift = p.shift === 'gafas' ? ` translate(0 ${r2(-2.5 * simp)})` : p.shift === 'vello' ? ` translate(0 ${r2(1.8 * simp)})` : '';
       // Estático: el destello de las gafas queda fuera del lente (solo se ve animado)
       const markup = p.markup.replace(/data-a="destello"/g, 'data-a="destello" transform="translate(-60 0)"');
       by[p.capa] += `<g data-capa="${p.capa}" data-slot="${item.slot}" style="${vars}"${shift ? ` transform="${shift.trim()}"` : ''}>${markup}</g>`;
@@ -465,7 +471,7 @@ export function lookSvg(cfg, { tier = 'medio', viewBox = `${LOOK_BOX.x} ${LOOK_B
     <radialGradient id="${id}b" r="0.78" cx="${gx}" cy="${gy}" fx="${gx}" fy="${gy}"><stop offset="0" stop-color="${ORB_COLORS.light}"/><stop offset="0.5" stop-color="${ORB_COLORS.mid}"/><stop offset="1" stop-color="${ORB_COLORS.deep}"/></radialGradient>
     <clipPath id="${id}c"><path d="${body}"/></clipPath></defs>
     ${by.atras}<path d="${body}" fill="url(#${id}b)"/>${simple ? '' : `<ellipse cx="${r2(60 + 25 * ca)}" cy="${r2(60 + 25 * sa)}" rx="7" ry="4" fill="#fff" opacity="0.28" transform="rotate(${r2((REST_ALPHA * 180) / Math.PI + 90)} ${r2(60 + 25 * ca)} ${r2(60 + 25 * sa)})"/>`}
-    <g clip-path="url(#${id}c)">${by.sombra}${by.piel}</g>
+    <g clip-path="url(#${id}c)">${by.piel}${by.sombra}</g>
     <g fill="none" stroke-linecap="round"><path d="${eyePath(50.5, ey, { h: eh })}" stroke="#fff" stroke-width="${ew}"/><path d="${eyePath(69.5, ey, { h: eh })}" stroke="#fff" stroke-width="${ew}"/>
     <path d="${mouthPath(60, my, 0, 0)}" stroke="${ORB_COLORS.lime}" stroke-width="${r2(mw)}"/></g>${by.adelante}</svg>`;
 }

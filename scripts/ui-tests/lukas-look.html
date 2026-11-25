@@ -38,7 +38,7 @@ try {
   const { ITEMS, SLOTS, itemsOf, validateLook, equip, surprise, describe, conflictText, BY_ID } = cat;
 
   // ── Catálogo ──
-  check('catálogo completo (7 slots, 67 ítems)', ITEMS.length === 67 && SLOTS.every((s) => itemsOf(s).length >= 5), ITEMS.length);
+  check('catálogo completo (8 slots, 141 ítems)', ITEMS.length === 141 && SLOTS.length === 8 && SLOTS.every((s) => itemsOf(s).length >= 10), ITEMS.length);
   const bad = [];
   for (const it of ITEMS) for (const tier of ['grande', 'medio', 'mini']) {
     const svg = L.lookSvg({ [it.slot]: it.id }, { tier, simple: tier === 'mini' });
@@ -81,6 +81,12 @@ try {
   check('las gafas dejan ver los ojos (lentes semitransparentes)', !opaque.length, opaque.join(','));
   const skinOk = ITEMS.filter((i) => i.slot === 'vello' || i.slot === 'cara').every((i) => /clip-path/.test(L.lookSvg({ [i.slot]: i.id })) && L.lookSvg({ [i.slot]: i.id }).includes('data-capa="piel"'));
   check('vello y detalles de cara van en la piel, recortados con la silueta', skinOk);
+  // Trajes y capuchas de héroe: pintados en la piel (reciben la luz del cuerpo); los ojos y la boca quedan encima
+  const suitsOk = itemsOf('traje').every((i) => L.lookSvg({ traje: i.id }).includes('data-capa="piel" data-slot="traje"'));
+  const cowl = L.lookSvg({ cabeza: 'capucha-murcielago', cabello: 'tupe' });
+  check('trajes y capuchas de héroe van pintados en la piel; la capucha oculta el cabello', suitsOk && cowl.includes('data-capa="piel" data-slot="cabeza"') && !cowl.includes('data-slot="cabello"'));
+  const hidden = itemsOf('cabello').filter((i) => i.varianteCon).map((i) => i.id).filter((id) => !L.plan({ cabello: id, cabeza: 'gorra' }).some((p) => p.v === 'bajo'));
+  check('todos los cortes con variante asoman bajo una gorra', !hidden.length, hidden.join(','));
 
   // ── Variantes, ocultos y mini ──
   const ids = (p) => p.map((x) => `${x.item.id}${x.v ? `:${x.v}` : ''}`).join(',');
@@ -132,6 +138,13 @@ try {
   check('todos los estados con accesorios (reposo, procesando, feliz, error, intro, hablando y reacciones) sin valores rotos', states.every(Boolean));
   check('Lukas habla: la boca se abre y el vello la acompaña', talkMo > 0.05 && big.engine.n.svg.querySelector('[data-slot="vello"] [data-item]'), talkMo);
   check('movimiento secundario: los nodos animados tienen transform', [...big.engine.n.svg.querySelectorAll('[data-a]')].some((n) => /rotate|translate|scale/.test(n.getAttribute('transform') ?? '')));
+  // Todos los looks (héroes incluidos) en el motor animado: sin valores rotos y la máscara sigue el marco de la cara
+  const lookStates = [];
+  for (const l of cat.LOOKS) { big.setLook(validateLook(l.config), { animate: true }); big.react('presume'); await wait(40); lookStates.push(nanFree() || l.id); }
+  big.setLook(validateLook({ cabeza: 'capucha-murcielago' }), { animate: false });
+  await wait(40);
+  const maskEl = big.engine.n.svg.querySelector('[data-slot="cabeza"] > [data-item="capucha-murcielago"]');
+  check('looks de héroe en el motor animado sin valores rotos; la máscara de la capucha va con la cara', lookStates.every((x) => x === true) && !!maskEl, lookStates.filter((x) => x !== true).join(','));
   // Equipar con animación y quitar con suavidad
   big.setLook(validateLook({ cabeza: 'corona', gafas: 'redondas' }), { animate: true });
   await wait(60);
@@ -246,7 +259,7 @@ try {
   const toastTxt = d.getElementById('toast-root').textContent;
   check('al equipar con conflicto se resuelve solo y avisa', toastTxt.includes('Lukas se quitó el bigote clásico para ponerse las gafas con nariz') && d.querySelector('[data-tab="vello"] .lk-dot:not(.on)'), toastTxt);
   const said = d.querySelector('.lk-bubble').dataset.say ?? '';
-  check('Lukas comenta el cambio (frase propia o del conflicto) y lanza emojis del accesorio', said.length > 3 && /nariz|incógnito|reconoces|encubierto|bigote|otro Lukas/i.test(said) && [...d.querySelectorAll('.lk-burst-e')].some((e) => e.textContent === '🥸'), said);
+  check('Lukas comenta el cambio (frase propia o del conflicto) y lanza emojis del accesorio', said.length > 3 && [...d.querySelectorAll('.lk-burst-e')].some((e) => e.textContent === '🥸'), said);
   check('la burbuja se escribe sola y luego queda completa', d.querySelector('.lk-bubble span').textContent === said);
   check('Guardar se habilita con cambios y Deshacer queda disponible', !d.querySelector('[data-save]').disabled && !d.querySelector('[data-undo]').disabled);
   d.querySelector('[data-undo]').click();

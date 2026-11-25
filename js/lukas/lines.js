@@ -81,6 +81,88 @@ export const ITEM_LINES = {
   'lapiz-oreja': { r: 'ajuste', burst: '📝', lines: ['Lápiz listo para anotar gastos ✏️', 'Llevo la cuenta de todo', 'Contador profesional', 'Anotado y subrayado'] },
   mariposa: { r: 'arriba', burst: '🦋', lines: ['Una mariposa se posó en mí 🦋', 'No te muevas, que se va', '¡Mira quién vino de visita!', 'Mariposas amarillas, como en Macondo'] },
   globo: { r: 'arriba', then: 'pose3', burst: '🎈', lines: ['¡Mi globito! 🎈', 'No lo sueltes, porfa', 'Me siento de cumpleaños', 'Si lo suelto, me voy volando'] },
+  // Cabello nuevo
+  rapado: { r: 'ajuste', burst: '🪒', lines: ['Rapado: cero mantenimiento, cero gasto en champú', 'Fresquito y práctico', 'Corte militar, disciplina financiera', 'Así no me despeino nunca'] },
+  degradado: { r: 'presume', burst: '💈', lines: ['Degradado de barbería fina 💈', 'Recién salido de la peluquería', 'Este fade está perfecto', 'Mi barbero se lució'] },
+  melena: { r: 'pose1', lines: ['Melena corta: elegante y fresca', 'Me la acomodo así, con estilo', 'Corte bob, ¡qué clase!', 'Perfecta para el día a día'] },
+  largo: { r: 'pose2', burst: '✨', lines: ['Pelo largo y sedoso ✨', 'Mira cómo cae, como en comercial', 'Años dejándolo crecer', 'Con este pelo, ni el viento me gana'] },
+  ondas: { r: 'presume', burst: '🌊', lines: ['Ondas de playa 🌊', 'Ondas naturales, nada de plancha', 'Me siento de comercial de champú', 'Ondas que hipnotizan'] },
+  cola: { r: 'pose3', lines: ['Cola alta: lista para la acción', 'Recogido práctico para trabajar', 'Mira cómo se mece 🐴', 'Peinado de gimnasio y productividad'] },
+  'dos-monos': { r: 'feliz', burst: '🐼', lines: ['Dos moñitos, doble ternura', 'Como orejitas de oso panda', 'Peinado de energía positiva', 'Me los hice yo solito'] },
+  trenzas: { r: 'feliz', lines: ['Trenzas bien tejidas, como mi presupuesto', 'Me tomó una hora, valió la pena', 'Trenzas de campeonato', 'Peinado con paciencia y amor'] },
+  rastas: { r: 'pose2', burst: '🎶', lines: ['Rastas con mucho flow 🎶', 'Relajado como un domingo', 'Vibras buenas nada más', 'Cada rasta tiene su historia'] },
+  rizos: { r: 'feliz', burst: '➰', lines: ['Rizos cortos y rebeldes', 'Mis rizos no se dejan peinar', 'Rulitos naturales', 'Rizado y feliz'] },
+  anime: { r: 'presume', then: 'pose3', burst: '💥⚡', spin: true, lines: ['¡Mi poder de ahorro supera los 9000! 💥', 'Modo guerrero dorado activado', 'Cuando ahorro, el pelo se me para', 'Entrené toda la vida para este peinado'] },
+  'rizo-heroe': { r: 'presume', burst: '🦸', lines: ['El rizo del héroe nunca se mueve', 'Peinado de periodista… o de algo más 😉', 'Gel de acero, voluntad de acero', 'Mis gafas me esconden la identidad'] },
+  hongo: { r: 'timido', lines: ['Corte de tazón: retro total', 'Mi mamá me cortó así de pequeño', 'Clásico de los noventa', 'Parejito, parejito'] },
+  // Cabeza nueva
+  'capucha-murcielago': { r: 'presume', then: 'pose3', burst: '🦇', spin: true, lines: ['Soy la noche… y tu presupuesto', 'Ningún gasto hormiga escapa de esta ciudad', 'Vigilo tus finanzas desde las sombras 🦇', 'Mi batiseñal es la notificación de pago'] },
+  'capucha-rayo': { r: 'presume', then: 'pose2', burst: '⚡', spin: true, lines: ['Más rápido que un pago con QR ⚡', 'Registro gastos a la velocidad de la luz', 'Zum, zum: ya anoté todo', 'Nadie corre más que mis ahorros'] },
+  'mascara-arana': { r: 'presume', then: 'pose3', burst: '🕷️🕸️', spin: true, lines: ['Tu amigable vecino del ahorro 🕸️', 'Un gran poder conlleva un gran presupuesto', 'Mi sentido arácnido detecta gastos hormiga', 'Atrapo cada peso en mi telaraña'] },
+  'casco-alado': { r: 'arriba', burst: '🪽', lines: ['Mensajero veloz de buenas noticias', 'Con estas alas vuelan mis ahorros', 'Casco alado: estilo de leyenda', 'Llevo tus finanzas por las nubes'] },
+  vikingo: { r: 'presume', burst: '🛡️', lines: ['¡Por Odín, a ahorrar!', 'Conquistando metas de ahorro', 'Guerrero del norte, corazón del sur', 'Ningún gasto me asusta'] },
+  espacial: { r: 'arriba', then: 'pose3', burst: '🚀✨', spin: true, lines: ['Houston, el presupuesto está en órbita 🚀', 'Mis ahorros llegarán a la luna', 'Un pequeño paso para Lukas…', 'Respirando aire de ahorro puro'] },
+  ninja: { r: 'pose2', burst: '🥷', lines: ['Ahorro en silencio, como un ninja 🥷', 'Ni lo ves venir: ya ahorré', 'Técnica secreta: cero gastos hormiga', 'Me muevo entre las sombras del extracto'] },
+  tiara: { r: 'presume', then: 'pose3', burst: '⭐', spin: true, lines: ['Heroína del presupuesto ⭐', 'Con la verdad por delante, como las cuentas', 'Fuerza, valor y finanzas sanas', 'Mi tiara brilla como mis ahorros'] },
+  cuernos: { r: 'cosquillas', burst: '😈', lines: ['Un poquito travieso 😈', 'Diablito, pero con las cuentas claras', 'Hoy me tiento… a ahorrar', 'No soy malo, solo coqueto'] },
+  conejo: { r: 'feliz', burst: '🐰', lines: ['Orejitas de conejo 🐰', 'Salto de alegría con cada ahorro', '¿Zanahoria? Mejor un CDT', 'Más tierno, imposible'] },
+  birrete: { r: 'presume', then: 'pose3', burst: '🎓', spin: true, lines: ['¡Graduado en finanzas personales! 🎓', 'Magna cum laude en ahorro', 'Tesis: cómo no gastar en antojos', 'Lo logramos, ¡a celebrar con presupuesto!'] },
+  flores: { r: 'timido', burst: '🌼', lines: ['Corona de flores de mi jardín 🌼', 'Huelo a primavera', 'Florecido de alegría', 'Me siento en un festival'] },
+  lazo: { r: 'feliz', burst: '🎀', lines: ['Lazo grande, felicidad grande 🎀', 'Un detallito coqueto', 'Me lo amarré con cariño', 'Puntos blancos, combinan con todo'] },
+  osito: { r: 'timido', burst: '🧸', lines: ['Gorro de osito, abrazo garantizado 🧸', 'Calientico y tierno', 'Oso ahorrador, oso feliz', '¿Un abrazo de oso?'] },
+  dino: { r: 'cosquillas', then: 'pose2', burst: '🦖', lines: ['¡Grrr! Soy un dinosaurio ahorrador 🦖', 'Me como los gastos hormiga de un mordisco', 'Extinción de las deudas en camino', 'Rawr significa “ahorra” en dinosaurio'] },
+  // Gafas nuevas
+  antifaz: { r: 'pose2', burst: '🎭', lines: ['Identidad secreta: activada 🎭', 'Nadie sabe que soy Lukas', 'Justiciero de los gastos hormiga', 'Misterioso pero responsable'] },
+  sol: { r: 'presume', burst: '😎', lines: ['Demasiado cool para el sol 😎', 'Gafas oscuras, futuro brillante', 'Con estas no me ven los gastos', 'Modo estrella de cine'] },
+  'ojo-gato': { r: 'pose1', burst: '💋', lines: ['Ojo de gato: glamour retro', 'Elegancia de los cincuenta', 'Con brillitos en las puntas ✨', 'Me siento diva total'] },
+  visor: { r: 'ajuste', burst: '🤖', lines: ['Visor futurista: analizando gastos… 🤖', 'Escaneando el presupuesto', 'Realidad aumentada financiera', 'Vengo del año 3000'] },
+  deportivas: { r: 'pose3', burst: '🚴', lines: ['Listo para la ciclovía 🚴', 'Gafas de campeón', 'Velocidad y estilo', 'Subiendo el alto de Letras… del presupuesto'] },
+  hexagonales: { r: 'ajuste', lines: ['Hexagonales: geometría con estilo', 'Doradas y modernas', 'Muy de arquitecto', 'Seis lados, cero gastos de más'] },
+  // Vello nuevo
+  morsa: { r: 'ajuste', lines: ['Bigote de morsa: tupido y orgulloso', 'Me tapa media boca, pero hablo igual', 'Sabiduría de abuelo', 'Lo cuido más que a mis ahorros'] },
+  herradura: { r: 'presume', burst: '🐎', lines: ['Bigote de herradura: rudo y con estilo', 'Listo para la carretera', 'Motero de corazón', 'Este bigote tiene historia'] },
+  patillas: { r: 'pose1', burst: '🎸', lines: ['Patillas de rockero clásico 🎸', 'Muy setentero, ¿cierto?', 'Patillas largas, ideas largas', 'Me falta el micrófono'] },
+  'barba-corta': { r: 'ajuste', lines: ['Barba corta, bien perfilada', 'Prolijo y con carácter', 'Recién salido de la barbería', 'Barba de oficina, pero con flow'] },
+  imperial: { r: 'presume', lines: ['Bigote imperial, majestuoso', 'Me lo enrosco con cera', 'Muy de emperador del ahorro', 'Distinción de otro siglo'] },
+  perilla: { r: 'pose1', lines: ['Perilla elegante', 'Toque de misterio', 'Muy de artista', 'Pequeña pero con personalidad'] },
+  vikinga: { r: 'presume', burst: '🛡️', lines: ['Barba vikinga con trenzas 🛡️', 'Trenzada para la batalla', 'Ningún peine se me resiste', 'Guerrero barbudo del ahorro'] },
+  // Detalles nuevos
+  'pintura-guerra': { r: 'presume', burst: '🏹', lines: ['Pintura de guerra: listo para la batalla', 'Contra las deudas, ¡a la carga!', 'Guerrero del presupuesto', 'Hoy vengo con todo'] },
+  'bigotes-gato': { r: 'cosquillas', burst: '🐱', lines: ['Miau 🐱', 'Bigotes de gatito, ¿cierto que son tiernos?', 'Siete vidas, siete presupuestos', 'Ronroneo cuando ahorras'] },
+  'rayo-mejilla': { r: 'presume', burst: '⚡', lines: ['Un rayito en la mejilla ⚡', 'Energía eléctrica pura', 'Hoy vengo cargado', 'Rápido como un rayo para ahorrar'] },
+  cicatriz: { r: 'pose2', lines: ['Cicatriz de mil batallas', 'Me la hice luchando contra una deuda', 'Rudo pero tierno', 'No preguntes, fue épico'] },
+  'mejillas-anime': { r: 'timido', burst: '😳', lines: ['Me sonrojé estilo anime 😳', 'Kawaii nivel máximo', '¡No me mires así!', 'Mejillas de protagonista'] },
+  'estrella-pintada': { r: 'feliz', burst: '🌟', lines: ['Una estrella para la estrella 🌟', 'Brillo propio', 'Me pinté para la fiesta', 'Estrellita de la suerte'] },
+  'nariz-payaso': { r: 'cosquillas', then: 'feliz', burst: '🤡', lines: ['¡Honk honk! 🤡', 'Ahorrar también puede ser divertido', 'Payasito financiero a la orden', 'Una sonrisa vale más que un gasto'] },
+  // Cuello nuevo
+  'capa-murcielago': { r: 'presume', then: 'pose3', burst: '🦇', spin: true, lines: ['Capa de murciélago, misterio total 🦇', 'Ondea en la oscuridad', 'Vigilante nocturno de tus gastos', 'Con esta capa vuelo entre edificios'] },
+  'capa-real': { r: 'presume', then: 'pose3', burst: '👑', spin: true, lines: ['Capa real: soy de la realeza 👑', 'Su Majestad el Ahorro', 'Terciopelo y armiño, ¡qué lujo!', 'Reino sobre mi presupuesto'] },
+  perlas: { r: 'pose1', burst: '🦪', lines: ['Collar de perlas: clase pura', 'Herencia de la abuela', 'Elegancia de gala', 'Perlas como gotas de ahorro'] },
+  estetoscopio: { r: 'ajuste', burst: '🩺', lines: ['A ver, respire… sus finanzas están sanas 🩺', 'Doctor Lukas, especialista en ahorro', 'Diagnóstico: necesita un presupuesto', 'Le receto menos gastos hormiga'] },
+  camara: { r: 'pose3', burst: '📸', lines: ['¡Sonríe! 📸', 'Turista con presupuesto', 'Foto para el recuerdo', 'Capturo cada momento… y cada recibo'] },
+  picos: { r: 'presume', burst: '🤘', lines: ['Collar de picos: punk total 🤘', 'Rudo por fuera, ahorrador por dentro', 'Ni te me acerques, gasto hormiga', 'Listo para el concierto'] },
+  // Extras nuevos
+  'alas-angel': { r: 'arriba', then: 'pose3', burst: '👼✨', spin: true, lines: ['Alas de ángel: tu ángel guardián financiero 👼', 'Vuelo sobre las deudas', 'Celestial y ahorrador', 'Un angelito cuidando tu plata'] },
+  'alas-murcielago': { r: 'cosquillas', burst: '🦇', lines: ['Alas de murciélago 🦇', 'Vuelo de noche, ahorro de día', 'Un poquito oscuro, muy elegante', 'Me cuelgo boca abajo a pensar'] },
+  aura: { r: 'presume', then: 'pose3', burst: '🔥✨', spin: true, lines: ['¡Siente mi aura de poder! 🔥', 'Energía de ahorro al máximo', 'Estoy en mi mejor momento', 'Brillo desde adentro'] },
+  monedas: { r: 'presume', burst: '🪙💰', lines: ['Mis ahorros me siguen a todas partes 🪙', 'Monedas en órbita: interés compuesto', 'Cada moneda cuenta', 'Atraigo la plata, literal'] },
+  corazones: { r: 'timido', burst: '💕', lines: ['Me siento enamorado 💕', 'Amor por las finanzas sanas', 'Corazones flotando a mi alrededor', 'Te quiero más que a un ahorro'] },
+  pajarito: { r: 'arriba', burst: '🐤', lines: ['Un pajarito me hizo nido 🐤', 'Pío, pío: ¡a ahorrar!', 'No te muevas, que se asusta', 'Me trae buenas noticias'] },
+  cafe: { r: 'feliz', burst: '☕', lines: ['Un tintico para arrancar ☕', 'Café para llevar… del presupuesto de antojos', 'Sin café no registro gastos', 'Huele a mañana productiva'] },
+  varita: { r: 'presume', then: 'pose3', burst: '🪄✨', spin: true, lines: ['¡Abracadabra, que aparezcan ahorros! 🪄', 'Magia financiera', 'Desaparezco las deudas', 'Un hechizo para el presupuesto'] },
+  mochila: { r: 'pose3', burst: '🎒', lines: ['Mochila lista para la aventura 🎒', 'Llevo snacks para no gastar afuera', 'Explorador urbano', '¿Para dónde vamos?'] },
+  // Trajes
+  'traje-super': { r: 'presume', then: 'pose3', burst: '🦸‍♂️💥', spin: true, lines: ['¡Súper Lukas ha llegado! 🦸', 'La L es de Lukas… y de Logros', 'Más fuerte que una deuda', 'Mi superpoder: ahorrar sin esfuerzo'] },
+  'traje-murcielago': { r: 'presume', burst: '🦇', lines: ['Traje de murciélago: blindado contra gastos', 'Equipado para la noche', 'Mi cinturón trae presupuesto', 'Oscuro, elegante y justiciero'] },
+  'traje-arana': { r: 'presume', then: 'pose2', burst: '🕸️', spin: true, lines: ['Traje arácnido listo para balancearme 🕸️', 'Ningún gasto escapa de mi red', 'Ágil con las cuentas', 'De vecino amigable a ahorrador experto'] },
+  'traje-rayo': { r: 'presume', burst: '⚡', lines: ['Traje de rayo: velocidad máxima ⚡', 'Registro gastos en un parpadeo', 'Corro hacia mis metas', 'Rayo en el pecho, rayo en las finanzas'] },
+  esmoquin: { r: 'ajuste', then: 'pose1', burst: '🤵', lines: ['Esmoquin para la gala 🤵', 'Elegancia de alfombra roja', 'Listo para el matrimonio', 'Más formal que un extracto bancario'] },
+  rayas: { r: 'feliz', burst: '⚓', lines: ['Camiseta de rayas: marinero a bordo ⚓', 'Navegando hacia mis metas', 'Clásico que nunca falla', 'Muy de vacaciones en el mar'] },
+  futbol: { r: 'presume', then: 'cosquillas', burst: '⚽🎉', spin: true, lines: ['¡Gooool de ahorro! ⚽', 'La 10 es mía', 'Con la camiseta puesta', '¡Vamos, vamos, a ganar este mes!'] },
+  overol: { r: 'feliz', lines: ['Overol de trabajo duro', 'Manos a la obra con el presupuesto', 'Cómodo y práctico', 'Listo para arreglar cualquier cuenta'] },
+  sudadera: { r: 'pose2', lines: ['Sudadera cómoda, día relajado', 'Modo fin de semana', 'Calientico y casual', 'Perfecta para maratón de series'] },
+  bata: { r: 'ajuste', burst: '🥼', lines: ['Bata blanca: doctor en finanzas 🥼', 'Consulta gratis de presupuesto', 'Siguiente paciente, por favor', 'Recetando ahorro cada día'] },
+  astronauta: { r: 'arriba', then: 'pose3', burst: '👨‍🚀', spin: true, lines: ['Traje espacial listo para despegar 👨‍🚀', 'Misión: llegar a fin de mes con ahorro', 'Gravedad cero, gastos cero', 'Mis botones controlan el presupuesto'] },
 };
 
 // Al quitarse algo (por slot) y en general
@@ -92,6 +174,7 @@ const REMOVE = {
   cuello: ['Cuello libre', 'Ya no me aprieta nada', 'Adiós, {it}', 'Más ligerito'],
   cara: ['Carita limpia', 'Sin {it}, al natural', 'Cara lavada, como recién levantado'],
   extras: ['Bye, {it} 👋', 'Menos es más, ¿cierto?', 'Guardé {el} para después'],
+  traje: ['Me cambié de ropa', 'Vuelvo a mi color natural', 'Guardé {el} en el clóset', 'Sin {el}, más fresquito'],
 };
 const REMOVE_ANY = ['Adiós, {it} 👋', 'Te voy a extrañar, {it}', 'Bueno, sin {el} también me veo bien', 'Fue lindo mientras duró'];
 
@@ -133,6 +216,29 @@ export const LOOK_LINES = {
   invierno: ['Abrigadito para el frío ❄️', 'Modo invierno: chocolate y cobija', 'Brr, qué frío… pero qué estilo', 'Listo para Bogotá a las 6 a. m.'],
   explorador: ['¡A explorar el mundo! 🧭', 'Expedición en busca del ahorro perdido', 'Mochila lista, presupuesto también', 'Rumbo a la selva… de los extractos'],
   superheroe: ['¡Súper Lukas al rescate! 🦸', 'Un gran poder trae un gran presupuesto', 'Ningún gasto hormiga escapa de mí', '¡Justicia financiera!'],
+  murcielago: ['Soy la noche de los gastos hormiga 🦇', 'La ciudad duerme; yo cuido tu plata', 'Héroe murciélago reportándose', '¿Encendieron la señal de ahorro?'],
+  aracnido: ['Tu amigable vecino del ahorro 🕸️', 'Me balanceo de quincena a quincena', 'Mi sentido arácnido detectó un antojo', '¡Ningún gasto escapa de mi red!'],
+  rayo: ['¡Zum! Ya registré todo ⚡', 'El héroe más rápido de las finanzas', 'Corro más rápido que la inflación', 'Rayo veloz a tu servicio'],
+  heroina: ['Heroína del presupuesto ⭐', 'Fuerza, verdad y finanzas sanas', 'Con capa y tiara, nada me detiene', 'Lista para salvar el mes'],
+  ninja: ['Ahorro en silencio 🥷', 'Ninja del presupuesto', 'Ni me viste llegar', 'Técnica secreta: no gastar'],
+  vikingo: ['¡Por Odín, a ahorrar! 🛡️', 'Conquistando el fin de mes', 'Vikingo con fondo de emergencia', 'Barba, casco y disciplina'],
+  astronauta: ['¡Despegamos! 🚀', 'Misión espacial: ahorro', 'Houston, todo bajo control', 'Mis metas están en órbita'],
+  graduado: ['¡Me gradué! 🎓', 'Doctor en finanzas personales', 'Diploma en ahorro, con honores', 'Lo logramos, gracias por creer'],
+  doctor: ['Doctor Lukas a su servicio 🩺', 'Sus finanzas están estables', 'Le receto un presupuesto', 'Consulta gratis hoy'],
+  gamer: ['Modo gamer: ON 🎮', 'Nivel 99 en ahorro', 'GG, presupuesto superado', 'Respawn de la quincena'],
+  futbolero: ['¡Goool! ⚽', 'Con la camiseta bien puesta', 'Hoy jugamos de local', 'La 10 del ahorro'],
+  playero: ['¡Pa’ la playa! 🌴', 'Vacaciones con presupuesto', 'Sol, arena y finanzas sanas', 'Coco loco, pero con medida'],
+  hipster: ['Café de origen y barba cuidada ☕', 'Lo conocí antes de que fuera famoso', 'Minimalista con mis gastos', 'Vintage pero digital'],
+  mago: ['¡Abracadabra! 🪄', 'Hechicero de las finanzas', 'Hago desaparecer las deudas', 'Magia de la buena'],
+  pirata: ['¡Arrr, al tesoro! 🏴‍☠️', 'Capitán del barco del ahorro', 'Mi tesoro es mi fondo de emergencia', 'Todos a bordo, marineros'],
+  realeza: ['Su Majestad ha llegado 👑', 'Reino sobre mi presupuesto', 'Realeza responsable', 'Que comience el banquete… con medida'],
+  angelito: ['Angelito de la guarda financiera 👼', 'Puro corazón', 'Bueno, bueno, bueno', 'Cuidando tu plata desde arriba'],
+  diablito: ['Diablito travieso 😈', 'Te tiento… a ahorrar', 'Un poquito de picardía', 'Malo, pero con presupuesto'],
+  dinosaurio: ['¡Grrr! 🦖', 'Dinosaurio ahorrador', 'Me como los gastos hormiga', 'Rawr, que significa “ahorra”'],
+  punk: ['¡Punk no ha muerto! 🤘', 'Rebelde con presupuesto', 'Contra el sistema de gastos hormiga', 'Concierto esta noche'],
+  anime: ['¡Poder al máximo! 💥', 'Protagonista de mi propia historia', 'Entrené para este momento', 'Transformación completa'],
+  chef: ['¡A cocinar en casa y ahorrar! 👨‍🍳', 'Chef de mi propio presupuesto', 'Receta del día: cero domicilios', 'Mamma mia, qué sazón'],
+  gatito: ['Miau 🐱', 'Gatito elegante', 'Ronroneo de felicidad', 'Siete vidas para ahorrar'],
 };
 const LOOK_ANY = ['¡Modo {look} activado!', 'Look {look}: me queda perfecto', '{Look} de pies a cabeza… bueno, solo cabeza'];
 
@@ -163,6 +269,20 @@ export const COMBOS = [
   { ids: ['mohicana', ['cadena', 'tres-dias']], lines: ['Punk de verdad', 'Concierto esta noche'] },
   { ids: ['coletas', ['flor', 'pecas']], lines: ['Más tierno que un domingo en el parque', 'Lista para el picnic'] },
   { ids: ['afro', 'audifonos'], burst: '🎶', lines: ['Mis rizos bailan con la música', 'Groove total'] },
+  { ids: ['capucha-murcielago', ['capa-murcielago', 'traje-murcielago']], burst: '🦇', lines: ['Equipado para patrullar la ciudad', 'Solo me falta el batimóvil… pero sale caro'] },
+  { ids: ['mascara-arana', 'traje-arana'], burst: '🕸️', lines: ['Traje completo: ¡a balancearme!', 'Ahora sí, tu vecino arácnido'] },
+  { ids: ['traje-super', ['capa', 'rizo-heroe']], burst: '🦸', lines: ['¡Es un ave, es un avión… es Lukas!', 'Súper Lukas, versión completa'] },
+  { ids: ['capucha-rayo', 'traje-rayo'], burst: '⚡', lines: ['Traje completo: velocidad máxima', 'Ya le di tres vueltas al presupuesto'] },
+  { ids: ['espacial', 'astronauta'], burst: '🚀', lines: ['3, 2, 1… ¡despegue!', 'Astronauta certificado'] },
+  { ids: ['birrete', ['esmoquin', 'corbatin']], burst: '🎓', lines: ['Listo para la ceremonia de grado', 'Fotos de grado: ¡sonrían!'] },
+  { ids: ['bata', 'estetoscopio'], burst: '🩺', lines: ['Doctor certificado', 'Pase al consultorio, por favor'] },
+  { ids: ['vikingo', ['vikinga', 'lenador']], burst: '🛡️', lines: ['Vikingo de verdad', '¡Al Valhalla del ahorro!'] },
+  { ids: ['aureola', 'alas-angel'], burst: '👼', lines: ['Angelito completo', 'Bajé del cielo a cuidarte la plata'] },
+  { ids: ['cuernos', 'alas-murcielago'], burst: '😈', lines: ['Diablito completo', 'Travieso, pero ahorrador'] },
+  { ids: ['ninja', 'antifaz'], burst: '🥷', lines: ['Ninja invisible', 'Nadie sabrá quién ahorró'] },
+  { ids: ['corona', 'capa-real'], burst: '👑', lines: ['Realeza de pies a cabeza', 'Que vivan los ahorros'] },
+  { ids: ['anime', 'aura'], burst: '💥', lines: ['¡Transformación completa!', 'Mi poder no tiene límites'] },
+  { ids: ['futbol', 'pintura-guerra'], burst: '⚽', lines: ['Hincha de verdad', '¡Vamos, Colombia… digo, vamos, ahorro!'] },
 ];
 
 // Entrar al editor
@@ -187,6 +307,7 @@ const TAB_LINES = {
   cuello: ['¿Algo para el cuello?', 'Bufandas, corbatas, capas…'],
   cara: ['Detallitos para la cara', 'Pequeños detalles, gran diferencia'],
   extras: ['¡Los extras son lo mejor!', 'Aquí está lo divertido'],
+  traje: ['¿Me cambio de ropa?', 'Trajes de héroe y de diario: ¡tú eliges!'],
 };
 
 // Reposo
@@ -221,8 +342,8 @@ const LO = { el: 'lo', la: 'la', los: 'los', las: 'las' };
 const ESTE = { el: 'este', la: 'esta', los: 'estos', las: 'estas' };
 const lc = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-const SLOT_REACT = { cabeza: 'arriba', cabello: 'feliz', gafas: 'ajuste', vello: 'ajuste', cuello: 'presume', cara: 'feliz', extras: 'presume' };
-const SLOT_SPIN = new Set(['cuello', 'extras']);
+const SLOT_REACT = { cabeza: 'arriba', cabello: 'feliz', gafas: 'ajuste', vello: 'ajuste', cuello: 'presume', cara: 'feliz', extras: 'presume', traje: 'presume' };
+const SLOT_SPIN = new Set(['cuello', 'extras', 'traje']);
 const HAPPY_THEN = ['pose3', 'feliz', 'pose1', null, null];
 
 /** Variables de un ítem para las plantillas */

@@ -1,6 +1,6 @@
 // Apariencia vigente de Lukas (ya validada contra el catálogo). Sin DOM ni red: lo leen todos los personajes y
 // el renderizador; lo escribe sync.js (cuenta) y el editor (vista previa). Corre también en Node.
-export const SLOTS = ['cabello', 'cabeza', 'gafas', 'vello', 'cuello', 'cara', 'extras'];
+export const SLOTS = ['cabello', 'cabeza', 'gafas', 'vello', 'cuello', 'cara', 'extras', 'traje'];
 
 let current = Object.freeze({});
 const subs = new Set();

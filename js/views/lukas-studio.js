@@ -19,10 +19,10 @@ export const title = 'Personaliza a Lukas';
 
 // Encuadre de las miniaturas por slot (unidades del personaje)
 const THUMB_VB = {
-  looks: '-6 -8 132 132', cabeza: '6 -8 108 108', cabello: '10 -2 100 100', gafas: '26 28 68 68', vello: '26 40 68 68',
-  cuello: '2 34 116 116', cara: '22 30 76 76', extras: '-8 -12 136 136',
+  looks: '-6 -8 132 132', cabeza: '2 -10 116 116', cabello: '4 -4 112 112', gafas: '22 26 76 76', vello: '18 32 84 84',
+  cuello: '2 34 116 116', cara: '22 30 76 76', extras: '-8 -12 136 136', traje: '14 30 92 92',
 };
-const TABS = ['looks', 'cabeza', 'cabello', 'gafas', 'vello', 'cuello', 'cara', 'extras'];
+const TABS = ['looks', 'cabeza', 'cabello', 'traje', 'gafas', 'vello', 'cuello', 'cara', 'extras'];
 const TAB_ICON = { looks: 'M12 3l2.2 5.2L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.8Z' };
 const CONFETTI = ['#4B3BF5', '#C8F35A', '#ABA3FF', '#F0997B', '#FFD23F', '#5848EE'];
 // Emojis completos (banderas y secuencias con ZWJ cuentan como uno)
