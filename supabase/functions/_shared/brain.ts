@@ -30,6 +30,7 @@ export interface Built {
   cards: { id: string; name: string; bank: string | null; nickname: string | null }[];
   debts: { id: string; name: string; monthly: number }[];
   goals: { id: string; name: string }[];
+  subs: { id: string; name: string; amount: number }[];
   block: string; // contexto del usuario para el prompt (estable → cacheable)
   whisper: string; // vocabulario para Whisper
   hints: { kw: string; alias: string; uses: number }[];
@@ -52,9 +53,33 @@ export type Proposal =
       category_id: string | null; payment: Payment }
   | { kind: "goal_contribution"; goal_id: string | null; account_id: string | null; amount: number; date: string }
   /** Plata que pasa entre dos cuentas propias: no es gasto ni ingreso, solo mueve saldos */
-  | { kind: "transfer"; account_id: string | null; to_account_id: string | null; amount: number; date: string; description: string };
+  | { kind: "transfer"; account_id: string | null; to_account_id: string | null; amount: number; date: string; description: string }
+  // ── Asistente 2.0: corregir, borrar, crear y configurar (say: lo que Lukas dice de esta tarjeta)
+  | { kind: "edit"; tx: TxRow; changes: TxChanges; alternatives: TxRow[]; say: string }
+  | { kind: "delete"; tx: TxRow; alternatives: TxRow[]; say: string }
+  | { kind: "budget"; category_id: string | null; period: "daily" | "weekly" | "monthly"; amount: number; say: string }
+  | { kind: "goal"; name: string; target_amount: number; target_date: string | null; say: string }
+  | { kind: "account"; name: string; type: "cash" | "bank" | "wallet" | "savings" | "other"; initial_balance: number; say: string }
+  | { kind: "category"; name: string; cat_kind: Kind; parent_id: string | null; say: string }
+  | { kind: "card"; name: string; bank: string | null; credit_limit: number; cut_day: number | null; due_day: number | null; say: string }
+  | { kind: "cancel_subscription"; subscription_id: string; name: string; amount: number; say: string }
+  | { kind: "daily_limit"; amount: number; say: string };
 
-export interface QuerySpec { metric: string; from: string; to: string; label: string; category_id: string | null; card_id: string | null; account_id: string | null }
+/** Movimiento guardado (fila de transactions + ítems), tal como lo devuelve ai_lookup('find') */
+export interface TxRow {
+  id: string; type: "expense" | "income" | "transfer"; amount: number; occurred_at: string; description: string;
+  category_id: string | null; account_id: string | null; card_id: string | null; to_account_id: string | null; to_card_id: string | null;
+  debt_id: string | null; goal_id: string | null; source: string; items: Item[]; [k: string]: unknown;
+}
+export interface TxChanges { amount?: number; category_id?: string; description?: string; account_id?: string | null; card_id?: string | null; occurred_at?: string; type?: Kind }
+/** Qué movimiento buscar para corregirlo o borrarlo (lo resuelve el pipeline con ai_lookup('find')) */
+export interface LookupSpec { action: "edit" | "delete"; q: string; date: string | null; amount: number | null; txType: Kind | null; changes: TxChanges; last: boolean }
+
+export interface QuerySpec {
+  metric: string; from: string; to: string; label: string; category_id: string | null; card_id: string | null; account_id: string | null;
+  /** búsqueda por texto ("uber") y tipo para search/recent/breakdown */
+  search?: string | null; txType?: Kind | null; limit?: number | null; explicit?: boolean;
+}
 
 // ───────────────────────── fechas (Bogotá, UTC-5 fijo) ─────────────────────────
 const WEEKDAYS = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
@@ -193,6 +218,7 @@ export function buildContext(raw: RawCtx, v: string): Built {
     cards: raw.cards.map(([id, name, bank, , , nick]) => ({ id, name, bank, nickname: nick ?? null })),
     debts: raw.debts.map(([id, name, , monthly]) => ({ id, name, monthly: Number(monthly) })),
     goals: raw.goals.map(([id, name]) => ({ id, name })),
+    subs: raw.subs.map(([id, name, amount]) => ({ id, name, amount: Number(amount) })),
     block, whisper: whisper.replace(/,\s*$/, "."),
     hints: raw.hints.filter((h) => toAlias[h[1]]).map(([kw, cat, uses]) => ({ kw, alias: toAlias[cat], uses })),
   };
@@ -225,7 +251,11 @@ Transferencia entre SUS cuentas (no es gasto ni ingreso): {"k":"tr","p":"cuenta 
 Cuota de un crédito: {"k":"cr","cr":"crédito","p":"cuenta","a":monto} (sin "a" si no dice el monto)
 Nueva suscripción: {"k":"su","n":"nombre","a":monto,"fr":"m|a|s","c":"cat","p":"cuenta o tarjeta"}
 Aporte a meta de ahorro: {"k":"me","m":"meta","a":monto,"p":"cuenta"}
-Consulta sobre su plata: {"k":"q","m":"gasto|ingreso|saldo|deuda|corte|mejor_tarjeta|creditos|suscripciones|presupuesto|metas","per":"hoy|ayer|semana|semana_pasada|mes|mes_pasado|año","c":"cat","t":"tarjeta","p":"cuenta"}
+Consulta: {"k":"q","m":"gasto|ingreso|saldo|deuda|corte|mejor_tarjeta|creditos|suscripciones|presupuesto|metas|buscar|ultimos|categorias|hoy|resumen|proyeccion","per":"hoy|ayer|semana|semana_pasada|mes|mes_pasado|año|30d","c":"cat","t":"tarjeta","p":"cuenta","s":"texto (con buscar)","ti":"g|i"}
+Corregir lo ya guardado: {"k":"ed","ref":"palabras o ultimo","rf":"cuándo fue","ra":monto viejo, + solo lo que cambia: "a","c","d","p","f"} · Borrar: {"k":"bo","ref":"…","rf":"…","ra":monto}
+Presupuesto: {"k":"pr","c":"cat (sin c = total)","a":monto,"pe":"m|s|d"} · Límite diario: {"k":"ld","a":monto} · Cancelar suscripción: {"k":"cs","n":"nombre"}
+Crear: meta {"k":"nm","n":"","a":objetivo,"fe":"fecha"} · cuenta {"k":"nc","n":"","ty":"efectivo|banco|billetera|ahorros","a":saldo} · categoría {"k":"nk","n":"","ti":"g|i","pa":"cat"} · tarjeta {"k":"nt","n":"","b":"banco","cu":cupo,"co":día corte,"pg":día pago}
+Abrir pantalla: {"k":"ir","v":"reportes|movimientos|tarjetas|cuentas|metas|presupuestos|suscripciones|creditos|categorias|ajustes|inicio","id":"t…|a…"}
 Pregunta para aclarar: {"k":"?","q":"pregunta"}
 Fuera de tema o saludo: {"k":"x","r":"respuesta"}
 
@@ -243,8 +273,9 @@ REGLAS
 9. Preguntas como "¿cuánto llevo?" o "¿cuánto debo en la Visa?" son consultas "q": no calcules cifras. "¿Con cuál tarjeta pago hoy?", "¿cuál tarjeta me conviene usar?" → {"k":"q","m":"mejor_tarjeta"}.
 10. Saludo o algo ajeno a finanzas → solo "x" diciendo, amable y breve, qué puedes hacer.
 11. Preguntas y respuestas: cortas, cálidas y naturales, en español colombiano neutro, tuteando, sin emojis.
-12. Mover plata entre SUS propias cuentas es "tr" (nunca gasto, ingreso ni "x"; sí lo puedes registrar): "pasé/transferí/moví/mandé 500 mil de Bancolombia a Nequi", "transferencia interna", "recargué Nequi desde Bancolombia", "saqué 100 mil del cajero" (de su banco a la cuenta de efectivo), "consigné 50 mil en Bancolombia" (del efectivo a esa cuenta). "p" y "to": ids "a…" de sus cuentas; omite el que no diga.
-   "tc" solo si el destino es una tarjeta de crédito ("pagué la Visa", "le aboné a la tarjeta"); si el destino es una cuenta, es "tr" aunque haya una tarjeta del mismo banco. Plata que le manda o transfiere a otra persona es gasto.`;
+12. Mover plata entre SUS cuentas es "tr" (no gasto, ingreso ni "x"): "pasé 500 mil de Bancolombia a Nequi", "transferencia interna", "recargué Nequi", "saqué del cajero" (banco → efectivo), "consigné en Bancolombia" (efectivo → esa cuenta); "p" y "to" son ids "a…". "tc" solo si el destino es una tarjeta de crédito; plata a otra persona es gasto.
+13. Puedes corregir, borrar, crear y configurar: "el almuerzo de ayer fue $20000, no $18000" → {"k":"ed","ref":"almuerzo","rf":"ayer","ra":18000,"a":20000}. "Cámbialo"/"ese" sobre registros pendientes del turno anterior: corrige esas líneas, no uses "ed".
+14. "¿Cuánto gasté en Uber?" → buscar "s":"uber"; "¿en qué gasto más?"/comparar → categorias; "¿cuánto puedo gastar hoy?" → hoy; "¿cómo voy?" → resumen; "¿cómo cierro el mes?" → proyeccion.`;
 
 export const FEWSHOT = `
 EJEMPLOS (ids ilustrativos)
@@ -290,6 +321,8 @@ export type LineResult =
   | { type: "proposal"; proposal: Proposal; line: string; extra?: Proposal[] }
   | { type: "question"; text: string; line: string }
   | { type: "query"; query: QuerySpec; line: string }
+  | { type: "lookup"; spec: LookupSpec; line: string }
+  | { type: "navigate"; route: string; label: string }
   | { type: "reply"; text: string }
   | { type: "invalid"; line: string; error: string }
   | { type: "skip" };
@@ -304,7 +337,12 @@ const METRICS: Record<string, string> = {
   deuda: "card_debt", corte: "card_dates", fechas: "card_dates", pago: "card_dates", creditos: "debts", credito: "debts",
   mejor_tarjeta: "card_best", mejor: "card_best", tarjeta_hoy: "card_best", cual_tarjeta: "card_best",
   suscripciones: "subscriptions", presupuesto: "budget", metas: "goals", meta: "goals",
+  buscar: "search", busqueda: "search", ultimos: "recent", ultimo: "recent", movimientos: "recent",
+  categorias: "breakdown", comparar: "breakdown", desglose: "breakdown", hoy: "daily", disponible: "daily",
+  resumen: "overview", como_voy: "overview", proyeccion: "projection", cierre: "projection",
 };
+/** Métricas que se resuelven con ai_lookup (las demás con ai_query; la proyección la calcula el cliente) */
+export const LOOKUP_METRICS: Record<string, string> = { search: "search", recent: "recent", breakdown: "breakdown", daily: "daily", overview: "overview" };
 
 export interface ValidateOpts {
   now: Date; said: number[]; strictAmounts: boolean;
@@ -443,10 +481,118 @@ export function validateLine(rawLine: string, b: Built, o: ValidateOpts, amountO
       if (!amount) return { type: "question", text: "¿Cuánto ahorraste?", line };
       return { type: "proposal", line, proposal: { kind: "goal_contribution", goal_id, account_id: res(x.p, "a"), amount, date: toTimestamp(today, null, o.now) } };
     }
+    case "ed": case "bo": {
+      const action = x.k === "ed" ? "edit" : "delete";
+      const changes: TxChanges = {};
+      if (action === "edit") {
+        const a = toInt(x.a);
+        if (a) {
+          if (o.strictAmounts && !amountOk(a)) return { type: "invalid", line, error: `el monto ${a} no coincide con lo que dijo el usuario` };
+          changes.amount = a;
+        }
+        const c = res(x.c, "c");
+        if (c) changes.category_id = c;
+        const d = str(x.d, 120);
+        if (d) changes.description = cap(d);
+        if (x.p) {
+          const card = res(x.p, "t"), acc = res(x.p, "a");
+          if (card) { changes.card_id = card; changes.account_id = null; } else if (acc) { changes.account_id = acc; changes.card_id = null; }
+        }
+        if (x.f) { const w = resolveWhen(str(x.f, 60), o.now); changes.occurred_at = toTimestamp(w.date, w.time, o.now); }
+        if (x.ti === "i" || x.ti === "g") changes.type = x.ti === "i" ? "income" : "expense";
+        if (!Object.keys(changes).length) return { type: "question", text: "¿Qué quieres cambiarle a ese movimiento?", line };
+      }
+      const ref = str(x.ref, 80);
+      const last = !ref || /^(el |la )?ultim[oa]s?( movimiento| gasto| ingreso| registro)?$|^(eso|ese|esa|lo ultimo)$/.test(fold(ref));
+      return {
+        type: "lookup", line,
+        spec: {
+          action, q: last ? "" : ref, date: x.rf ? resolveWhen(str(x.rf, 60), o.now).date : null, amount: toInt(x.ra),
+          txType: x.ti === "i" && action === "delete" ? "income" : null, changes, last,
+        },
+      };
+    }
+    case "pr": case "ld": {
+      const amount = toInt(x.a);
+      const daily = x.k === "ld" || (x.pe === "d" && !x.c);
+      if (!amount) return { type: "question", text: daily ? "¿De cuánto quieres tu límite diario?" : "¿De cuánto quieres el presupuesto?", line };
+      if (daily) return { type: "proposal", line, proposal: { kind: "daily_limit", amount, say: `límite diario de ${money(amount)}` } };
+      let cat = res(x.c, "c");
+      if (cat && b.cats.get(cat)?.kind !== "expense") cat = null;
+      const period = x.pe === "s" ? "weekly" : x.pe === "d" ? "daily" : "monthly";
+      const per = period === "weekly" ? "a la semana" : period === "daily" ? "al día" : "al mes";
+      return {
+        type: "proposal", line,
+        proposal: { kind: "budget", category_id: cat, period, amount, say: `presupuesto de ${money(amount)} ${per} ${cat ? `para ${b.cats.get(cat)!.name}` : "en total"}` },
+      };
+    }
+    case "nm": {
+      const name = cap(str(x.n, 60));
+      const amount = toInt(x.a);
+      if (!name) return { type: "question", text: "¿Cómo se llama la meta?", line };
+      if (!amount) return { type: "question", text: `¿Cuánto quieres ahorrar para ${name}?`, line };
+      const target_date = futureDate(str(x.fe, 40), o.now);
+      return {
+        type: "proposal", line,
+        proposal: { kind: "goal", name, target_amount: amount, target_date, say: `meta ${name} de ${money(amount)}${target_date ? ` para el ${longDate(target_date)}` : ""}` },
+      };
+    }
+    case "nc": {
+      const name = cap(str(x.n, 60));
+      if (!name) return { type: "question", text: "¿Cómo se llama la cuenta?", line };
+      if (b.accounts.some((a) => fold(a.name) === fold(name))) return { type: "question", text: `Ya tienes una cuenta llamada ${name}. ¿Quieres otro nombre?`, line };
+      const t = fold(str(x.ty, 20));
+      const type = /efect|cash/.test(t) ? "cash" : /billet|wallet/.test(t) || /nequi|daviplata|movii|dale/.test(fold(name)) ? "wallet"
+        : /ahorr/.test(t) ? "savings" : "bank";
+      const initial = toInt(x.a) ?? 0;
+      return { type: "proposal", line, proposal: { kind: "account", name, type, initial_balance: initial, say: `cuenta ${name}${initial ? ` con ${money(initial)}` : ""}` } };
+    }
+    case "nk": {
+      const name = cap(str(x.n, 60));
+      if (!name) return { type: "question", text: "¿Cómo se llama la categoría?", line };
+      const cat_kind: Kind = x.ti === "i" ? "income" : "expense";
+      if ([...b.cats.values()].some((c) => c.kind === cat_kind && fold(c.name) === fold(name))) return { type: "question", text: `Ya tienes la categoría ${name}.`, line };
+      let parent = res(x.pa, "c");
+      if (parent && (b.cats.get(parent)?.kind !== cat_kind || b.cats.get(parent)?.parent)) parent = null;
+      return {
+        type: "proposal", line,
+        proposal: { kind: "category", name, cat_kind, parent_id: parent, say: `categoría ${name}${parent ? ` dentro de ${b.cats.get(parent)!.name}` : ""}` },
+      };
+    }
+    case "nt": {
+      const name = cap(str(x.n, 60));
+      if (!name) return { type: "question", text: "¿Cómo se llama la tarjeta?", line };
+      const day = (v: unknown) => { const n = toInt(v); return n && n >= 1 && n <= 31 ? n : null; };
+      const limit = toInt(x.cu) ?? 0;
+      return {
+        type: "proposal", line,
+        proposal: { kind: "card", name, bank: str(x.b, 40) || null, credit_limit: limit, cut_day: day(x.co), due_day: day(x.pg), say: `tarjeta ${name}${limit ? ` con cupo de ${money(limit)}` : ""}` },
+      };
+    }
+    case "cs": {
+      const sub = findByName(b.subs, str(x.n, 60));
+      if (!sub) {
+        const asked = cap(str(x.n, 60));
+        const names = b.subs.slice(0, 4).map((x) => x.name).join(", ");
+        return { type: "question", line, text: !b.subs.length ? "No tienes suscripciones activas."
+          : `${asked ? `No encontré ${asked} entre tus suscripciones. ` : ""}Tienes ${names}. ¿Cuál cancelo?` };
+      }
+      return { type: "proposal", line, proposal: { kind: "cancel_subscription", subscription_id: sub.id, name: sub.name, amount: sub.amount, say: `cancelar ${sub.name}` } };
+    }
+    case "ir": {
+      const id = res(x.id, "t") ?? res(x.id, "a");
+      const v = fold(str(x.v, 20));
+      const nav = id ? entityRoute(b, id) : SCREENS[v] ? { route: v, label: SCREENS[v] } : null;
+      return nav ? { type: "navigate", ...nav } : { type: "skip" };
+    }
     case "q": {
       const metric = METRICS[fold(str(x.m, 20))] ?? "spending";
       const per = resolvePeriod(str(x.per, 20), o.now, metric === "spending" || metric === "income" ? "mes" : "mes");
-      return { type: "query", line, query: { metric, ...per, category_id: res(x.c, "c"), card_id: res(x.t, "t"), account_id: res(x.p, "a") } };
+      const search = metric === "search" ? str(x.s, 60) || null : null;
+      const txType: Kind | null = x.ti === "i" ? "income" : x.ti === "g" ? "expense" : null;
+      // "buscar" sin texto ni categoría es una consulta de gasto normal
+      const m2 = metric === "search" && !search && !x.c ? (txType === "income" ? "income" : "spending") : metric;
+      return { type: "query", line, query: { metric: m2, ...per, category_id: res(x.c, "c"), card_id: res(x.t, "t"), account_id: res(x.p, "a"), search, txType, limit: toInt(x.n), explicit: !!x.per } };
     }
     case "?": {
       const q = str(x.q, 200);
@@ -734,6 +880,163 @@ export function transferHint(text: string, b: Built): TransferHint | null {
   return { from, to };
 }
 
+// ───────────────────────── asistente 2.0: navegación, deshacer, crear y corregir ─────────────────────────
+/** Pantallas a las que Lukas puede llevar (ruta → nombre para decirlo) */
+export const SCREENS: Record<string, string> = {
+  inicio: "Inicio", movimientos: "Movimientos", reportes: "Reportes", tarjetas: "Tarjetas", cuentas: "Cuentas", metas: "Metas",
+  presupuestos: "Presupuestos", suscripciones: "Suscripciones", creditos: "Créditos", categorias: "Categorías", ajustes: "Ajustes",
+  notificaciones: "Notificaciones", lukas: "Personalizar a Lukas",
+};
+const SCREEN_WORDS: [string, RegExp][] = [
+  ["inicio", /^(el )?(inicio|home|principal|pantalla principal)$/],
+  ["movimientos", /^(mis |los )?(movimientos|historial|transacciones|gastos)$/],
+  ["reportes", /^(los |mis )?(reportes?|estadisticas|graficas|informes?)$/],
+  ["tarjetas", /^(mis |las )?tarjetas( de credito)?$/],
+  ["cuentas", /^(mis |las )?(cuentas|saldos)$/],
+  ["metas", /^(mis |las )?metas( de ahorro)?$|^(mis )?ahorros$/],
+  ["presupuestos", /^(mis |los )?presupuestos?$/],
+  ["suscripciones", /^(mis |las )?suscripciones$/],
+  ["creditos", /^(mis |los )?(creditos|prestamos|deudas)$/],
+  ["categorias", /^(mis |las )?categorias$/],
+  ["ajustes", /^(los )?(ajustes|configuracion)$/],
+  ["notificaciones", /^(las |mis )?(notificaciones|alertas)$/],
+  ["lukas", /^(personalizar a lukas|el estudio de lukas|la ropa de lukas)$/],
+];
+const NAV_VERB = /^(?:lukas,? )?(?:abre(?:me)?|abrir|ll[eé]vame a|ve a|vamos a|ir a|entra a|mu[eé]strame|ens[eé][nñ]ame|quiero ver|ver)\s+(?:la pantalla de |la secci[oó]n de |la parte de )?(.+?)[.!?]*$/i;
+export function entityRoute(b: Built, id: string): { route: string; label: string } | null {
+  const card = b.cards.find((c) => c.id === id);
+  if (card) return { route: `tarjetas/${id}`, label: card.name };
+  const acc = b.accounts.find((a) => a.id === id);
+  return acc ? { route: `cuentas/${id}`, label: acc.name } : null;
+}
+/** "Abre reportes", "muéstrame la Visa", "llévame a mis metas": se resuelve en código, sin llamar al modelo */
+export function navIntent(text: string, b: Built): { route: string; label: string } | null {
+  const m = NAV_VERB.exec(text.trim());
+  if (!m) return null;
+  const target = fold(m[1]).replace(/^(el|la|los|las|mi|mis)\s+/, "").trim();
+  if (target.split(/\s+/).length > 5) return null;
+  for (const [route, re] of SCREEN_WORDS) if (re.test(target) || re.test(fold(m[1]).trim())) return { route, label: SCREENS[route] };
+  const bare = target.replace(/^(tarjeta|cuenta)\s+(de\s+)?/, "");
+  const card = b.cards.find((c) => [c.name, c.nickname ?? ""].some((n) => n && fold(n) === bare));
+  if (card) return { route: `tarjetas/${card.id}`, label: card.name };
+  const acc = b.accounts.find((a) => fold(a.name) === bare);
+  if (acc) return { route: `cuentas/${acc.id}`, label: acc.name };
+  return null;
+}
+/** "Deshaz eso", "borra el último gasto": borrar lo último registrado, sin llamar al modelo */
+const UNDO_RE = /^(?:lukas,? )?(?:deshaz(?:lo)?|deshacer|borra(?:lo)?|bórralo|elimina(?:lo)?|quita(?:lo)?|cancela)\s*(eso|lo [uú]ltimo|lo que (?:acabo de|acab[eé] de) (?:guardar|registrar|anotar)|(?:el|mi) [uú]ltimo(?: (movimiento|gasto|ingreso|registro))?)?[.!]*$/i;
+export function undoIntent(text: string): LookupSpec | null {
+  const m = UNDO_RE.exec(text.trim());
+  if (!m) return null;
+  // "borra" o "cancela" solos son ambiguos (también cancelan lo que está en pantalla): exigen un objeto
+  if (!m[1] && !/^(lukas,? )?(deshaz|deshacer)/i.test(text.trim())) return null;
+  const t = fold(m[2] ?? "");
+  return { action: "delete", q: "", date: null, amount: null, txType: t === "gasto" ? "expense" : t === "ingreso" ? "income" : null, changes: {}, last: true };
+}
+
+const MONTH_RE = new RegExp(`\\b(${MONTHS.join("|")})\\b(?: (?:de|del) (\\d{4}))?`);
+/** Fecha límite de una meta ("diciembre", "en 6 meses", "el 15 de marzo de 2027") → ISO en el futuro, o null */
+export function futureDate(expr: string, now: Date): string | null {
+  const e = fold(expr);
+  if (!e) return null;
+  const today = bogota(now).date;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(e)) return e > today ? e : null;
+  const n = /en (\d+|un|una|dos|tres|seis|doce) (mes|meses|ano|anos)/.exec(e);
+  if (n) {
+    const k = ({ un: 1, una: 1, dos: 2, tres: 3, seis: 6, doce: 12 } as Record<string, number>)[n[1]] ?? Number(n[1]);
+    const d = new Date(`${today}T12:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() + (n[2].startsWith("a") ? 12 * k : k));
+    return d.toISOString().slice(0, 10);
+  }
+  const m = MONTH_RE.exec(e);
+  if (m) {
+    const mi = MONTHS.indexOf(m[1]);
+    let y = m[2] ? Number(m[2]) : Number(today.slice(0, 4));
+    const day = Number(/(\d{1,2}) de /.exec(e)?.[1] ?? 0);
+    const last = new Date(Date.UTC(y, mi + 1, 0)).getUTCDate();
+    let iso = `${y}-${String(mi + 1).padStart(2, "0")}-${String(day >= 1 && day <= last ? day : last).padStart(2, "0")}`;
+    if (iso <= today && !m[2]) { y++; iso = `${y}${iso.slice(4)}`; }
+    return iso > today ? iso : null;
+  }
+  if (/fin de ano|diciembre|navidad/.test(e)) return `${today.slice(0, 4)}-12-31` > today ? `${today.slice(0, 4)}-12-31` : null;
+  return null;
+}
+/** Suscripción, meta, etc. por nombre aproximado */
+export function findByName<T extends { name: string }>(list: T[], name: string): T | null {
+  const n = fold(name);
+  if (!n) return list.length === 1 ? list[0] : null;
+  return list.find((x) => fold(x.name) === n) ?? list.find((x) => fold(x.name).includes(n) || n.includes(fold(x.name))) ?? null;
+}
+
+/**
+ * Preguntas frecuentes sin parámetros ("¿cómo voy?", "¿cuánto puedo gastar hoy?", "¿en qué gasto más?"): se reconocen
+ * en código y van directo a SQL. Cero tokens y la respuesta llega antes. Solo frases completas, para no adivinar.
+ */
+const QUICK_QUERIES: [RegExp, (m: RegExpExecArray) => { metric: string; per?: string; txType?: Kind }][] = [
+  [/^(?:cuanto (?:puedo|me queda para) gastar(?: hoy)?|cuanto me queda(?: para)? hoy|cuanto llevo hoy|como voy hoy)$/, () => ({ metric: "daily" })],
+  [/^(?:como voy|como vamos|como van mis (?:finanzas|cuentas|gastos)|como estoy|dame un resumen|resumen(?: del mes)?|como va el mes)$/, () => ({ metric: "overview" })],
+  [/^(?:en que (?:gasto|he gastado|gaste|me gasto) mas(?: plata)?(?: (este mes|el mes pasado|esta semana))?|en que se me va la plata|compara(?:me)? con el mes pasado)$/,
+    (m) => ({ metric: "breakdown", per: m[1] === "el mes pasado" ? "mes_pasado" : m[1] === "esta semana" ? "semana" : "mes" })],
+  [/^(?:cual fue mi ultimo (gasto|movimiento|ingreso)|(?:muestrame |dime )?mis ultimos (gastos|movimientos))$/,
+    (m) => ({ metric: "recent", txType: /gasto/.test(m[1] ?? m[2] ?? "") ? "expense" : /ingreso/.test(m[1] ?? "") ? "income" : undefined })],
+  [/^(?:como (?:voy a cerrar|cierro|voy a terminar|termino) el mes|proyeccion(?: del mes)?|cuanto voy a gastar este mes)$/, () => ({ metric: "projection" })],
+  [/^cuanto (?:llevo|he gastado|llevo gastado|gaste)(?: (este mes|esta semana|hoy|ayer|el mes pasado|la semana pasada))?$/,
+    (m) => ({ metric: "spending", per: ({ "este mes": "mes", "esta semana": "semana", hoy: "hoy", ayer: "ayer", "el mes pasado": "mes_pasado", "la semana pasada": "semana_pasada" } as Record<string, string>)[m[1] ?? "este mes"] })],
+  [/^cuanto (?:tengo|plata tengo|dinero tengo)(?: en total| en mis cuentas)?$/, () => ({ metric: "balance" })],
+];
+export function quickQuery(text: string, now: Date): QuerySpec | null {
+  const f = fold(text).replace(/^lukas,?\s*/, "").replace(/[¿?¡!.,]/g, "").replace(/\s+/g, " ").trim();
+  for (const [re, make] of QUICK_QUERIES) {
+    const m = re.exec(f);
+    if (!m) continue;
+    const q = make(m);
+    const per = resolvePeriod(q.per ?? null, now, "mes");
+    return { metric: q.metric, ...per, category_id: null, card_id: null, account_id: null, search: null, txType: q.txType ?? null, limit: null, explicit: !!q.per };
+  }
+  return null;
+}
+
+/** "hoy", "ayer", "el lunes", "el 5 de noviembre" (relativo a hoy en Bogotá) */
+export function dayLabel(iso: string, now: Date): string {
+  const d = bogota(new Date(iso)).date, t = bogota(now).date;
+  if (d === t) return "hoy";
+  if (d === addDays(t, -1)) return "ayer";
+  const diff = (Date.parse(`${t}T12:00:00Z`) - Date.parse(`${d}T12:00:00Z`)) / 864e5;
+  if (diff > 0 && diff < 7) return `el ${WEEKDAYS_ES[weekdayOf(d)]}`;
+  const dt = new Date(`${d}T12:00:00Z`);
+  return `el ${dt.getUTCDate()} de ${MONTHS[dt.getUTCMonth()]}`;
+}
+const txName = (t: TxRow, b: Built) => (t.description || b.cats.get(t.category_id ?? "")?.name || "el movimiento").toLowerCase();
+/** Movimientos encontrados → tarjeta de corregir o borrar (el más probable; los demás quedan como alternativas) */
+export function lookupProposal(spec: LookupSpec, rows: TxRow[], b: Built, now: Date): Proposal | string {
+  const list = rows.filter((r) => r && r.id).map((r) => ({ ...r, amount: Number(r.amount), items: Array.isArray(r.items) ? r.items : [] }));
+  if (!list.length) return spec.last ? "Todavía no tienes movimientos para deshacer." : "No encontré ese movimiento. ¿Me das otro detalle, como el monto o el día?";
+  const [tx, ...alternatives] = list;
+  const when = dayLabel(tx.occurred_at, now);
+  if (spec.action === "delete") {
+    if (tx.debt_id || tx.goal_id) return `${cap(txName(tx, b))} está ligado a un crédito o una meta: bórralo desde esa pantalla.`;
+    return { kind: "delete", tx, alternatives: alternatives.slice(0, 3), say: `borro ${txName(tx, b)} de ${money(tx.amount)} de ${when}` };
+  }
+  const ch = { ...spec.changes };
+  if (ch.category_id && tx.type !== "transfer") {
+    const kind = b.cats.get(ch.category_id)?.kind;
+    if (kind && kind !== (ch.type ?? tx.type)) delete ch.category_id;
+  }
+  if (tx.type === "transfer") { delete ch.category_id; delete ch.type; }
+  if (ch.amount === tx.amount) delete ch.amount;
+  if (ch.type === tx.type) delete ch.type;
+  if (ch.category_id === tx.category_id) delete ch.category_id;
+  const parts: string[] = [];
+  if (ch.amount) parts.push(`de ${money(tx.amount)} a ${money(ch.amount)}`);
+  if (ch.category_id) parts.push(`a ${b.cats.get(ch.category_id)?.name ?? "otra categoría"}`);
+  if (ch.description) parts.push(`con el nombre ${ch.description}`);
+  if (ch.card_id || ch.account_id) parts.push(`pagado con ${b.cards.find((c) => c.id === ch.card_id)?.name ?? accName(b, ch.account_id ?? null)}`);
+  if (ch.occurred_at) parts.push(`al ${dayLabel(ch.occurred_at, now).replace(/^el /, "")}`);
+  if (ch.type) parts.push(ch.type === "income" ? "como ingreso" : "como gasto");
+  if (!parts.length) return `${cap(txName(tx, b))} de ${when} ya está así. ¿Qué le cambio?`;
+  return { kind: "edit", tx, changes: ch, alternatives: alternatives.slice(0, 3), say: `cambio ${txName(tx, b)} de ${when} ${parts.join(", ")}` };
+}
+
 // ───────────────────────── respuestas con plantillas ─────────────────────────
 /** Monto dicho en voz: 16000 → "16 mil", 1500000 → "1 millón 500 mil" */
 export function spokenMoney(n: number): string {
@@ -755,12 +1058,13 @@ export function recordReply(proposals: Proposal[], b: Built, seed: string): stri
   const pend = txs.filter((p) => p.pending);
   // Varias categorías o algo pendiente: resumen hablado ("Son dos gastos: 16 mil en mercado, y ¿cuánto te costó el foco?")
   // (una transferencia junto a otros registros también se lista: sumarla con gastos confundiría)
-  if (pend.length || (txs.length > 1 && txs.length === proposals.length) || (proposals.length > 1 && proposals.some((p) => p.kind === "transfer"))) {
+  const said = (p: Proposal) => ("say" in p ? p.say : null);
+  if (pend.length || (txs.length > 1 && txs.length === proposals.length) || (proposals.length > 1 && proposals.some((p) => p.kind === "transfer" || said(p)))) {
     if (proposals.length === 1 && pend.length === 1) return pend[0].question ?? amountQuestion(pend[0].description);
     const kinds = new Set(txs.map((p) => p.type));
-    const noun = kinds.size === 1 && txs.length === proposals.length ? ([...kinds][0] === "income" ? "ingresos" : "gastos") : "movimientos";
+    const noun = kinds.size === 1 && txs.length === proposals.length ? ([...kinds][0] === "income" ? "ingresos" : "gastos") : proposals.some(said) ? "cambios" : "movimientos";
     const done = proposals.filter((p) => !(p.kind === "transaction" && p.pending))
-      .map((p) => p.kind === "transfer" ? `${spokenMoney(p.amount)} de ${accName(b, p.account_id)} a ${accName(b, p.to_account_id)}`
+      .map((p) => said(p) ? said(p)! : p.kind === "transfer" ? `${spokenMoney(p.amount)} de ${accName(b, p.account_id)} a ${accName(b, p.to_account_id)}`
         : `${spokenMoney(p.amount)} en ${p.kind === "transaction" ? (b.cats.get(p.category_id ?? "")?.name ?? p.description).toLowerCase() : p.kind === "card_payment" ? "pago de tarjeta" : p.kind === "debt_payment" ? "la cuota" : p.kind === "subscription" ? p.name : "ahorro"}`);
     const asks = pend.map((p) => lowerFirst((p.question ?? amountQuestion(p.description)).replace(/^¿\s*y\s+/i, "¿")));
     const list = done.length > 1 ? `${done.slice(0, -1).join(", ")} y ${done[done.length - 1]}` : done[0] ?? "";
@@ -785,13 +1089,17 @@ export function recordReply(proposals: Proposal[], b: Built, seed: string): stri
         `Listo, ¿guardo ${p.description.toLowerCase()} por ${money(p.amount)}?`,
       ], seed);
     }
+    if (said(p)) {
+      const ask = p.kind === "delete" ? "¿Lo borro?" : p.kind === "edit" ? "¿Lo cambio?" : p.kind === "cancel_subscription" ? "¿La cancelo?" : p.kind === "budget" || p.kind === "daily_limit" ? "¿Lo dejo así?" : "¿La creo?";
+      return `Listo: ${said(p)}. ${p.kind === "account" ? "¿La creo?" : ask}`;
+    }
     if (p.kind === "transfer") return `Listo, paso ${money(p.amount)} de ${accName(b, p.account_id)} a ${accName(b, p.to_account_id)}. No cuenta como gasto ni ingreso. ¿Lo guardo?`;
     if (p.kind === "card_payment") return `Listo, pago de ${money(p.amount)} a la ${b.cards.find((c) => c.id === p.card_id)?.name ?? "tarjeta"}. ¿Lo guardo?`;
     if (p.kind === "debt_payment") return `Cuota de ${money(p.amount)} de ${b.debts.find((d) => d.id === p.debt_id)?.name ?? "tu crédito"}. ¿La registro?`;
     if (p.kind === "subscription") return `Nueva suscripción: ${p.name} por ${money(p.amount)} ${p.frequency === "yearly" ? "al año" : p.frequency === "weekly" ? "a la semana" : "al mes"}. ¿La guardo?`;
-    return `Aporte de ${money(p.amount)} a ${b.goals.find((g) => g.id === p.goal_id)?.name ?? "tu meta"}. ¿Lo guardo?`;
+    if (p.kind === "goal_contribution") return `Aporte de ${money(p.amount)} a ${b.goals.find((g) => g.id === p.goal_id)?.name ?? "tu meta"}. ¿Lo guardo?`;
   }
-  const total = proposals.reduce((s, p) => s + p.amount, 0);
+  const total = proposals.reduce((s, p) => s + (Number((p as { amount?: number }).amount) || 0), 0);
   return pick([
     `Listo, te separé ${proposals.length} movimientos por ${money(total)}. ¿Los guardo así?`,
     `Anotado: ${proposals.length} registros. Revísalos y confirma.`,
@@ -799,7 +1107,7 @@ export function recordReply(proposals: Proposal[], b: Built, seed: string): stri
   ], seed);
 }
 
-export const OUT_OF_SCOPE = "Puedo ayudarte a anotar gastos e ingresos, transferencias entre tus cuentas, pagos de tarjeta, cuotas, suscripciones y ahorros, y contarte cómo van tus cuentas. ¿Qué quieres registrar?";
+export const OUT_OF_SCOPE = "Puedo anotar gastos, ingresos y transferencias, corregir o borrar movimientos, crear presupuestos, metas y cuentas, llevarte a cualquier pantalla y contarte cómo vas. ¿Qué hacemos?";
 
 type Row = (string | number | null)[];
 /** Respuesta a una consulta con los datos calculados en SQL (sin segunda llamada al LLM) */
@@ -877,6 +1185,64 @@ export function queryReply(q: QuerySpec, d: any, b: Built): string {
       if (!rows.length) return "Aún no tienes metas de ahorro.";
       return rows.slice(0, 3).map((r) => `${r[0]}: llevas ${money(Number(r[1]))} de ${money(Number(r[2]))}.`).join(" ");
     }
+    case "search": {
+      const total = Number(d?.total ?? 0), count = Number(d?.count ?? 0), prev = Number(d?.prev_total ?? 0);
+      const what = q.search || catName || "eso";
+      const income = q.txType === "income";
+      if (!count) return `${Label} no encuentro ${income ? "ingresos" : "gastos"} en ${what}.`;
+      let s = `${Label} ${income ? "te han entrado" : label.includes("pasad") || label === "ayer" ? "gastaste" : "llevas"} ${money(total)} en ${what}, ${count === 1 ? "en un solo movimiento" : `en ${count} movimientos`}.`;
+      if (prev > 0) {
+        const diff = Math.round(((total - prev) / prev) * 100);
+        if (Math.abs(diff) >= 5) s += ` Es ${Math.abs(diff)}% ${diff > 0 ? "más" : "menos"} que el periodo anterior.`;
+      } else if (!income && label !== "hoy") s += " En el periodo anterior no tuviste.";
+      return s;
+    }
+    case "recent": {
+      if (!rows.length) return "No encontré movimientos.";
+      const [, at, desc, amount, type] = rows[0];
+      const verb = type === "income" ? "te entraron" : type === "transfer" ? "moviste" : "gastaste";
+      const now = q.to ? new Date(`${q.to}T23:00:00-05:00`) : new Date();
+      return `Lo último: ${String(desc || "un movimiento")}, ${dayLabel(String(at), now)}, ${verb} ${money(Number(amount))}.${rows.length > 1 ? ` Aquí tienes tus últimos ${rows.length}.` : ""}`;
+    }
+    case "breakdown": {
+      const total = Number(d?.total ?? 0), prev = Number(d?.prev_total ?? 0);
+      const income = q.txType === "income";
+      if (!total || !rows.length) return `${Label} no has registrado ${income ? "ingresos" : "gastos"}.`;
+      const pct = (v: number) => Math.round((v / total) * 100);
+      const [first, second, third] = rows;
+      let s = `${Label} ${income ? "lo que más te entra es" : "en lo que más gastas es"} ${first[1]}: ${money(Number(first[4]))}, el ${pct(Number(first[4]))}%.`;
+      if (second) s += ` Le sigue ${second[1]}${third ? ` y luego ${third[1]}` : ""}.`;
+      if (prev > 0) {
+        const diff = Math.round(((total - prev) / prev) * 100);
+        if (Math.abs(diff) >= 3) s += ` En total vas ${Math.abs(diff)}% ${diff > 0 ? "por encima" : "por debajo"} del periodo anterior.`;
+        // La categoría que más creció
+        const up = rows.filter((r) => Number(r[5]) > 0).map((r) => ({ name: r[1], d: Number(r[4]) - Number(r[5]) })).sort((x, y) => y.d - x.d)[0];
+        if (up && up.d > total * 0.05) s += ` Lo que más subió fue ${up.name}.`;
+      }
+      return s;
+    }
+    case "daily": {
+      const today = Number(d?.today_expense ?? 0), limit = Number(d?.daily_limit ?? 0);
+      const monthExp = Number(d?.month_expense ?? 0), day = Math.max(1, Number(d?.day ?? 1));
+      if (limit > 0) {
+        if (today <= limit) return `Hoy llevas ${money(today)} de ${money(limit)}: te quedan ${money(limit - today)} para hoy.`;
+        return `Hoy llevas ${money(today)} y tu límite es ${money(limit)}: te pasaste ${money(today - limit)}.`;
+      }
+      return `Hoy llevas ${money(today)}. Este mes vas en promedio ${money(Math.round(monthExp / day))} por día.`;
+    }
+    case "overview": {
+      const exp = Number(d?.month_expense ?? 0), inc = Number(d?.month_income ?? 0), prev = Number(d?.prev_expense ?? 0);
+      let s = `Este mes llevas ${money(exp)} en gastos y ${money(inc)} en ingresos`;
+      if (prev > 0) {
+        const diff = Math.round(((exp - prev) / prev) * 100);
+        s += Math.abs(diff) >= 5 ? `, ${Math.abs(diff)}% ${diff > 0 ? "más" : "menos"} que el mes pasado a esta altura.` : ", parecido al mes pasado.";
+      } else s += ".";
+      if (Array.isArray(d?.top) && d.top[0]) s += ` Lo que más pesa es ${d.top[0]}.`;
+      const limit = Number(d?.daily_limit ?? 0), today = Number(d?.today_expense ?? 0);
+      if (limit > 0) s += today <= limit ? ` Hoy te quedan ${money(limit - today)}.` : ` Hoy te pasaste ${money(today - limit)} de tu límite.`;
+      return s;
+    }
+    case "projection": return "Calculo cómo cierras el mes…";
   }
   return "No encontré datos para esa pregunta.";
 }

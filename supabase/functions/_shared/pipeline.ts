@@ -2,8 +2,9 @@
 // Sin APIs de Deno: lo usan la Edge Function y el banco de pruebas en Node.
 import { amountSupported, normalizeText } from "./normalize.ts";
 import {
-  accName, amountQuestion, askedItem, bogota, type Built, buildMessages, canMerge, completeTransfer, incomeFallback, mergeTransactions, OUT_OF_SCOPE, parseState,
-  pendingFromQuestion, type Proposal, type QuerySpec, queryReply, recordReply, toTimestamp, transferHint, transferLine, transferOf, validateLine,
+  accName, amountQuestion, askedItem, bogota, type Built, buildMessages, canMerge, completeTransfer, incomeFallback, LOOKUP_METRICS, type LookupSpec,
+  lookupProposal, mergeTransactions, navIntent, quickQuery, OUT_OF_SCOPE, parseState, pendingFromQuestion, type Proposal, type QuerySpec, queryReply, recordReply,
+  toTimestamp, transferHint, transferLine, transferOf, type TxRow, undoIntent, validateLine,
 } from "./brain.ts";
 import { type ChatMsg, GroqError, orderModels, shouldFallback, streamChat, type Usage } from "./llm.ts";
 
@@ -37,11 +38,15 @@ export interface TurnResult {
   /** Salida cruda del modelo (y del reintento), para diagnóstico en ai_logs */
   raw: string;
   pending: number;
-  metrics: { llm_ms: number; llm_first_ms: number | null; retry: boolean; query_ms?: number };
+  metrics: { llm_ms: number; llm_first_ms: number | null; retry: boolean; query_ms?: number; shortcut?: string };
+  /** Pantalla a la que llevar al usuario ("abre reportes") */
+  nav: { route: string; label: string } | null;
 }
 
 const RECORD_INTENTS: Record<string, string> = {
   card_payment: "card_payment", debt_payment: "debt_payment", subscription: "add_subscription", goal_contribution: "goal_contribution",
+  transfer: "transfer", edit: "edit_transaction", delete: "delete_transaction", budget: "set_budget", daily_limit: "set_daily_limit",
+  goal: "create_goal", account: "create_account", category: "create_category", card: "create_card", cancel_subscription: "cancel_subscription",
 };
 
 function addUsage(a: Usage | null, b: Usage | null): Usage | null {
@@ -66,6 +71,16 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
   let question: string | null = null;
   let reply: string | null = null;
   let query: QuerySpec | null = null;
+  let nav: { route: string; label: string } | null = null;
+  const lookups: LookupSpec[] = [];
+  // Atajos sin modelo (cero tokens): "abre reportes", "muéstrame la Visa", "deshaz eso"
+  const shortNav = navIntent(norm.text, o.built);
+  const shortUndo = !shortNav && !prev?.lines.length ? undoIntent(norm.text) : null;
+  const shortQuery = !shortNav && !shortUndo && !prev?.lines.length && !prev?.q ? quickQuery(norm.text, now) : null;
+  if (shortNav) nav = shortNav;
+  if (shortUndo) lookups.push(shortUndo);
+  if (shortQuery) query = shortQuery;
+  const skipLLM = !!(shortNav || shortUndo || shortQuery);
 
   // Agrupación determinística: una transacción se retiene hasta saber si la siguiente es del mismo evento
   // (misma categoría Y mismo lugar, mismo tipo, día y medio de pago); si lo es, se fusionan con sus ítems y el
@@ -100,6 +115,8 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
       for (const x of r.extra ?? []) accept(x);
     } else if (r.type === "question") { if (!question) { question = r.text; goodLines.push(r.line); } } // se emite al final
     else if (r.type === "query") { query = r.query; goodLines.push(r.line); }
+    else if (r.type === "lookup") { lookups.push(r.spec); goodLines.push(r.line); }
+    else if (r.type === "navigate") { nav ??= { route: r.route, label: r.label }; }
     else if (r.type === "reply") reply = r.text;
     else if (r.type === "invalid") { if (final) console.error("línea descartada", r.error, r.line); else failed.push({ line: r.line, error: r.error }); }
   };
@@ -110,7 +127,7 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
   let model: string | null = null, usage: Usage | null = null, content = "", firstMs: number | null = null;
   const t0 = Date.now();
   let lastErr: unknown = null;
-  for (let attempt = 0; attempt < Math.min(2, order.length); attempt++) {
+  for (let attempt = 0; attempt < (skipLLM ? 0 : Math.min(2, order.length)); attempt++) {
     const m = order[attempt];
     let buf = "", emitted = 0;
     const messages = buildMessages(o.built, norm.text, prev, { fewshot: o.fewshot, singleUser: singleUser(m) });
@@ -204,6 +221,19 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     }
   }
 
+  // Corregir o borrar: se busca el movimiento en la base (una consulta, en paralelo) y se arma la tarjeta del cambio
+  if (lookups.length) {
+    const found = await Promise.all(lookups.map((sp) => o.rpc("ai_lookup", {
+      p_kind: "find", p_args: { q: sp.q, date: sp.date, amount: sp.amount, type: sp.txType },
+    }).catch((err) => { console.error("ai_lookup find", String(err).slice(0, 200)); return null; })));
+    found.forEach((r, i) => {
+      if (!r) { question ??= "No pude buscar ese movimiento en este momento. Intenta de nuevo."; return; }
+      const p = lookupProposal(lookups[i], (r.rows ?? []) as TxRow[], o.built, now);
+      if (typeof p === "string") question ??= p; else emitProposal(p);
+    });
+    if (proposals.length) question = null;
+  }
+
   // Ingresos explícitos ("me entraron 50 mil", "me consignaron…") se registran sin preguntar
   if (!query && !proposals.length && question) {
     const inc = incomeFallback(norm.text, norm.amounts, o.built, now);
@@ -236,8 +266,17 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     const tq = Date.now();
     const q = query as QuerySpec;
     try {
-      const data = await o.rpc("ai_query", { p_metric: q.metric, p_from: q.from, p_to: q.to, p_category: q.category_id, p_card: q.card_id, p_account: q.account_id });
+      const lk = LOOKUP_METRICS[q.metric];
+      const data = q.metric === "projection" ? {} : lk
+        ? await o.rpc("ai_lookup", { p_kind: lk, p_args: {
+          q: q.search ?? null, from: lk === "recent" && !q.explicit ? null : q.from, to: q.to, type: q.txType ?? null,
+          category: q.category_id, account: q.account_id, card: q.card_id, limit: q.limit ?? (lk === "recent" ? 5 : 6),
+        } })
+        : await o.rpc("ai_query", { p_metric: q.metric, p_from: q.from, p_to: q.to, p_category: q.category_id, p_card: q.card_id, p_account: q.account_id });
       reply = queryReply(q, data, o.built);
+      // Datos para la tarjeta de respuesta (gráficas, listas) en el cliente: sin otra llamada
+      o.emit("answer", { metric: q.metric, label: q.label, from: q.from, to: q.to, search: q.search ?? null, txType: q.txType ?? null,
+        category_id: q.category_id, card_id: q.card_id, account_id: q.account_id, data });
     } catch (err) {
       console.error("ai_query", String(err).slice(0, 200));
       reply = "No pude revisar tus datos en este momento. Intenta de nuevo en un momento.";
@@ -247,13 +286,15 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
 
   // ── Intención y respuesta final
   let intent: string;
-  if (query) intent = "query";
+  if (nav && !proposals.length && !query) intent = "navigate";
+  else if (query) intent = "query";
   else if (proposals.length) {
     const kinds = new Set(proposals.map((p) => p.kind));
     intent = kinds.size === 1 && RECORD_INTENTS[[...kinds][0]] ? RECORD_INTENTS[[...kinds][0]] : "create_transactions";
   } else if (question) intent = "create_transactions";
   else intent = "unknown";
 
+  if (intent === "navigate") { reply = `Te llevo a ${nav!.label}.`; o.emit("navigate", nav); }
   if (!query && !proposals.length && !question && !reply) reply = OUT_OF_SCOPE;
   if (!question && !query && proposals.length) reply = recordReply(proposals, o.built, norm.text);
   if (question) reply = question;
@@ -264,7 +305,8 @@ export async function runTurn(o: TurnOptions): Promise<TurnResult> {
     raw: [content, retryRaw].filter(Boolean).join("\n--- reintento ---\n").slice(0, 4000),
     pending: proposals.filter((p) => p.kind === "transaction" && p.pending).length,
     state: JSON.stringify({ l: goodLines.filter((l) => !/"k":"(q|x)"/.test(l)).slice(0, 12), q: question ?? pendingQ?.question ?? null, s: said.slice(0, 20) }),
-    metrics: { llm_ms: llmMs, llm_first_ms: firstMs, retry: retried, ...(queryMs != null ? { query_ms: queryMs } : {}) },
+    metrics: { llm_ms: llmMs, llm_first_ms: firstMs, retry: retried, ...(queryMs != null ? { query_ms: queryMs } : {}), ...(skipLLM ? { shortcut: shortNav ? "navigate" : shortUndo ? "undo" : "query" } : {}) },
+    nav: intent === "navigate" ? nav : null,
   };
 }
 

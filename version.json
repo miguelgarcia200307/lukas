@@ -1,10 +1,11 @@
 {
-  "version": "1.16.0",
+  "version": "1.17.0",
   "date": "2026-11-25",
   "notes": [
-    "Lukas ahora registra transferencias entre tus cuentas: dile \"pasé 500 mil de Bancolombia a Nequi\" y mueve la plata sin contarla como gasto ni ingreso",
-    "También entiende retiros y consignaciones: \"saqué 100 mil del cajero\" o \"consigné 50 mil en Bancolombia\" actualizan tu efectivo y tu cuenta",
-    "Si no le dices de qué cuenta o cuánto, Lukas te lo pregunta, y puedes cambiar las cuentas en la tarjeta antes de guardar",
-    "Ya no confunde una transferencia entre tus cuentas con un pago de tarjeta"
+    "Lukas renovado: ahora conversas con él como en un chat y te responde con tarjetas, gráficas y atajos para seguir preguntando",
+    "Pregúntale lo que quieras: \"¿en qué gasto más?\", \"¿cuánto gasté en Uber?\", \"¿cuánto puedo gastar hoy?\", \"¿cómo voy?\" o \"¿cómo voy a cerrar el mes?\"",
+    "Corrige y borra por voz: \"el almuerzo de ayer fue 20 mil, no 18\" o \"borra el último gasto\", siempre con confirmación y opción de deshacer",
+    "Crea y configura hablando: presupuestos, metas, cuentas, categorías, tarjetas, tu límite diario o cancelar una suscripción",
+    "Dile \"abre reportes\" o \"muéstrame la Visa\" y te lleva al instante; las preguntas más comunes ahora responden más rápido"
   ]
 }

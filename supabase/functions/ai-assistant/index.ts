@@ -201,7 +201,7 @@ Deno.serve(async (req) => {
           upload_ms: tParsed - t0, ctx_ms: tCtx - tParsed, ctx_cached: !begin.ctx, stt_ms: sttMs, stt_model: sttModel,
           ...out.metrics, total_ms: Date.now() - t0, usage: out.usage, quota: { used: begin.quota.used, limit: begin.quota.limit },
         };
-        send("done", { intent: out.intent, reply: out.reply, question: out.question, pending: out.pending, query: out.query, state: out.state, model: out.model, metrics });
+        send("done", { intent: out.intent, reply: out.reply, question: out.question, pending: out.pending, query: out.query, nav: out.nav, state: out.state, model: out.model, metrics });
         await insertRow(user.token, "ai_logs", {
           transcript, model: out.model, latency_ms: metrics.total_ms,
           response: { intent: out.intent, normalized: out.normalized, proposals: out.proposals.length, pending: out.pending, question: out.question, reply: out.reply, raw: out.raw, metrics },

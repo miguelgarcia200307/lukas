@@ -75,10 +75,15 @@ export function summaryLine(list) {
   const done = act.filter((p) => !missing(p));
   const pend = act.filter(missing);
   let first = '';
-  if (done.length === 1) first = `${pick(['Genial', 'Listo', 'Perfecto', 'Anotado'])}, son ${pesos(done[0].amount)} ${where(done[0])}.`;
-  else if (done.length > 1 && done.length <= 3) first = `${pick(['Listo', 'Anotado', 'Perfecto'])}: ${join(done.map((p) => `${numberWords(p.amount)} ${where(p)}`))}.`;
-  else if (done.length > 3) first = `Anoté ${countWords[done.length] ?? done.length} movimientos por ${pesos(done.reduce((s, p) => s + p.amount, 0))}.`;
-  const next = pend.length ? askFor(pend[0], !first) : confirmQuestion(act.length);
+  // Tarjetas de acción (corregir, borrar, crear…): la función ya trae la frase ("cambio el almuerzo de ayer de $18.000 a $20.000")
+  const says = (p) => (p.say ? speakable(p.say) : null);
+  if (done.length === 1 && says(done[0])) first = `${pick(['Listo', 'Perfecto', 'Entendido'])}: ${says(done[0])}.`;
+  else if (done.length === 1) first = `${pick(['Genial', 'Listo', 'Perfecto', 'Anotado'])}, son ${pesos(done[0].amount)} ${where(done[0])}.`;
+  else if (done.length > 1 && done.length <= 3) first = `${pick(['Listo', 'Anotado', 'Perfecto'])}: ${join(done.map((p) => says(p) ?? `${numberWords(p.amount)} ${where(p)}`))}.`;
+  else if (done.length > 3) first = done.some(says) ? `Tengo ${countWords[done.length] ?? done.length} cambios listos.` : `Anoté ${countWords[done.length] ?? done.length} movimientos por ${pesos(done.reduce((s, p) => s + p.amount, 0))}.`;
+  const only = act.length === 1 ? act[0].kind : null;
+  const next = pend.length ? askFor(pend[0], !first)
+    : only === 'delete' ? '¿Lo borro?' : only === 'edit' ? '¿Lo cambio?' : only === 'cancel_subscription' ? '¿La cancelo?' : confirmQuestion(act.length);
   return `${first} ${pend.length ? '' : unsureNote(done)} ${next}`.replace(/\s+/g, ' ').trim();
 }
 

@@ -14,6 +14,7 @@ import { streamAssistant, pingAssistant } from '../api/ai.js';
 import { Recorder, canRecord } from './recorder.js';
 import { Orb } from './orb.js';
 import { renderProposals, renderOne, bindProposals, pendingProposals, saveProposals, validateProposal, summarize, missingAmount } from './proposals.js';
+import { renderAnswer, projectionAnswer } from './answer.js';
 import { catIcon } from '../ui/common.js';
 import { showPermissionHelp } from '../permissions.js';
 import { runSave } from '../ui/submit.js';
@@ -24,8 +25,22 @@ import { Dialog } from './dialog.js';
 
 const NO_ANSWER_SECONDS = 8; // manos libres: si no habla en este tiempo, la conversación termina
 
-const RECORD_INTENTS = ['create_transactions', 'card_payment', 'debt_payment', 'add_subscription', 'goal_contribution'];
+// Turnos que no registran nada: lo que estaba en pantalla se conserva
+const NON_RECORD = ['query', 'unknown', 'navigate'];
+// (el hero de Inicio usa las 3 primeras: no cambian)
 export const SUGGESTIONS = ['Almorcé por 18 lucas', 'Recibí 200 mil de una venta', 'Tanqueé 80 mil con la tarjeta', '¿Cuánto llevo este mes?'];
+/** Ideas de la hoja de voz: muestran todo lo que Lukas sabe hacer */
+const VOICE_IDEAS = [
+  ['plus', 'Registrar', 'Almorcé por 18 lucas con la Visa'],
+  ['pie', 'Analizar', '¿En qué gasto más este mes?'],
+  ['clock', 'Hoy', '¿Cuánto puedo gastar hoy?'],
+  ['chart', 'Proyectar', '¿Cómo voy a cerrar el mes?'],
+  ['edit', 'Corregir', 'Cambia el último gasto a Transporte'],
+  ['undo', 'Deshacer', 'Borra el último gasto'],
+  ['target', 'Configurar', 'Ponme un presupuesto de 600 mil para comida'],
+  ['swap', 'Mover plata', 'Pasé 200 mil de Bancolombia a Nequi'],
+];
+const MAX_PAST_TURNS = 6;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 /** "8 lucas", "$12.500", "15 mil" escrito como respuesta a una tarjeta pendiente → monto (sin llamar a la IA) */
@@ -38,6 +53,12 @@ function typedAmount(text) {
 }
 
 let active = null;
+/** La transcripción ocupa las líneas que necesite (en Safari, sin field-sizing) */
+function fitTranscript(el) {
+  if (!el || CSS.supports?.('field-sizing', 'content')) return;
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight}px`;
+}
 
 /** openVoice({ autoStart, text, hold }) — hold: grabar mientras se mantenga presionado (soltar envía) */
 export function openVoice(opts = {}) {
@@ -78,8 +99,13 @@ class VoiceSession {
             <button class="rec-send" data-act="send" aria-label="Enviar">${icon('arrow-up', { stroke: 2.4 })}</button>
           </div>
         </div>
+        <div class="voice-thread" hidden aria-label="Conversación"></div>
         <div class="voice-result" hidden></div>
-        <div class="chips voice-suggest scroll">${SUGGESTIONS.map((s) => html`<button class="chip suggest" data-suggest="${s}">${s}</button>`)}</div>
+        <div class="voice-suggest voice-ideas">
+          <div class="vi-title">${icon('sparkles', { size: 14 })}Prueba decir</div>
+          <div class="vi-grid">${VOICE_IDEAS.map(([ico, tag, text], k) => html`<button class="vi" data-suggest="${text}" style="--k:${k}">
+            <span class="vi-ico">${icon(ico, { size: 16 })}</span><span class="vi-text"><span class="vi-tag">${tag}</span>${text}</span></button>`)}</div>
+        </div>
       </div>`,
       footer: html`<form class="composer" autocomplete="off">
           <input class="input" name="q" placeholder="O escríbelo aquí…" aria-label="Escribe lo que gastaste" enterkeyhint="send" maxlength="500">
@@ -92,6 +118,7 @@ class VoiceSession {
     this.orb = new Orb(root.querySelector('.orb-canvas'));
     this.status = root.querySelector('.voice-status');
     this.result = root.querySelector('.voice-result');
+    this.thread = root.querySelector('.voice-thread');
     this.stage = root.querySelector('.voice-stage');
     this.controls = root.querySelector('.rec-controls');
     this.timerEl = root.querySelector('.rec-timer');
@@ -136,6 +163,9 @@ class VoiceSession {
     on(this.root, 'click', '[data-act="cancel"]', () => this.cancelRecording());
     on(this.root, 'click', '[data-act="send"]', () => this.stopAndSend());
     on(this.root, 'click', '[data-suggest]', (e, b) => { unlockVoice(); this.sendText(b.dataset.suggest); });
+    // Acciones sugeridas de las tarjetas de respuesta: otra pregunta o ir a una pantalla
+    on(this.root, 'click', '[data-say]', (e, b) => { unlockVoice(); if (this.phase !== 'thinking' && this.phase !== 'recording') this.sendText(b.dataset.say); });
+    on(this.root, 'click', '[data-go]', (e, b) => this.goTo(b.dataset.go));
     this.form.addEventListener('submit', (e) => {
       e.preventDefault();
       unlockVoice();
@@ -159,6 +189,7 @@ class VoiceSession {
       const v = this.root.querySelector('.transcript-input')?.value.trim();
       if (v) { this.convState = null; this.sendText(v); }
     });
+    this.root.addEventListener('input', (e) => { if (e.target.classList?.contains('transcript-input')) fitTranscript(e.target); });
     this.root.addEventListener('keydown', (e) => {
       if (e.target.classList?.contains('transcript-input') && e.key === 'Enter') { e.preventDefault(); this.root.querySelector('[data-act="resend-transcript"]')?.click(); }
     });
@@ -438,7 +469,7 @@ class VoiceSession {
     this.setPhase('thinking');
     this.setStatus(audio ? 'Enviando tu audio…' : 'Entendiendo…');
     const prev = this.proposals;
-    const turn = { transcript: text ?? '', proposals: [], started: false };
+    const turn = { transcript: text ?? '', proposals: [], started: false, answer: null, nav: null };
     this.beginTurnView(prev, text ?? '');
     try {
       const done = await streamAssistant({
@@ -458,6 +489,8 @@ class VoiceSession {
             turn.proposals.splice(0, turn.proposals.length, ...data.proposals.map((p) => ({ ...p, _status: 'pending' })));
             this.enqueue(() => { this.unbindProposals?.render?.(); this.updateFooter(); });
           } else if (ev === 'question') this.showBubble(data.text, true);
+          else if (ev === 'answer') { turn.answer = data; this.showAnswer(data); }
+          else if (ev === 'navigate') turn.nav = data;
         },
       });
       await this.chain;
@@ -476,18 +509,20 @@ class VoiceSession {
   /** Estructura del turno: transcripción, burbuja y tarjetas (se llenan a medida que llegan los eventos) */
   beginTurnView(prev, text) {
     this.stage.classList.add('compact');
+    this.archiveTurn();
     this.result.hidden = false;
     this.result.innerHTML = String(html`
-      <div class="transcript" ${text ? '' : 'hidden'}>
-        <span class="eyebrow">Escuché</span>
-        <div class="transcript-row"><input class="transcript-input" value="${text}" aria-label="Transcripción (puedes corregirla)">
-          <button class="icon-btn" data-act="resend-transcript" aria-label="Volver a interpretar">${icon('refresh', { size: 18 })}</button></div>
+      <div class="transcript msg me" ${text ? '' : 'hidden'}>
+        <div class="transcript-row msg-b"><textarea class="transcript-input" rows="1" aria-label="Lo que dijiste (puedes corregirlo)" enterkeyhint="send">${text}</textarea>
+          <button class="icon-btn" data-act="resend-transcript" aria-label="Volver a interpretar">${icon('refresh', { size: 16 })}</button></div>
       </div>
       <div class="bubble-slot"></div>
+      <div class="answer-slot"></div>
       <div class="p-summary" hidden aria-live="polite"></div>
       <div class="proposals stagger ${prev.length ? 'stale' : ''}">${renderProposals(prev)}</div>
       <div class="turn-actions"></div>`);
     this.bindList(this.result.querySelector('.proposals'), prev);
+    fitTranscript(this.result.querySelector('.transcript-input'));
   }
 
   bindList(box, list) {
@@ -509,17 +544,54 @@ class VoiceSession {
     const box = this.result.querySelector('.transcript');
     if (!box) return;
     box.hidden = !text;
-    box.querySelector('.transcript-input').value = text;
+    const inp = box.querySelector('.transcript-input');
+    inp.value = text;
+    fitTranscript(inp);
   }
 
   showBubble(text, question = false, big = false) {
     const slot = this.result.querySelector('.bubble-slot');
     if (!slot) return;
-    slot.innerHTML = String(question
+    slot.innerHTML = String(html`<div class="msg lk"><span class="lk-av" aria-hidden="true"><i></i><i></i></span>${question
       ? html`<div class="bubble ai question">${text}
           <div class="q-actions"><button class="chip" data-act="mic-answer">${icon('mic', { size: 15 })}Responder con voz</button>
           <span class="muted xsmall">o escríbelo abajo</span></div></div>`
-      : html`<div class="bubble ai ${big ? 'big' : ''}">${text}</div>`);
+      : html`<div class="bubble ai ${big ? 'big' : ''}">${text}</div>`}</div>`);
+  }
+
+  /** Tarjeta de respuesta (cifras, barras, listas) apenas llegan los datos de la consulta */
+  showAnswer(a) {
+    const slot = this.result.querySelector('.answer-slot');
+    if (!slot) return;
+    slot.innerHTML = a.metric === 'projection'
+      ? '<section class="answer loading" aria-busy="true"><div class="ans-skel"></div><div class="ans-skel short"></div></section>'
+      : renderAnswer(a);
+    this.sheet.expand();
+  }
+
+  /** El turno anterior queda arriba como conversación (lo que dijiste, lo que respondió Lukas y su tarjeta) */
+  archiveTurn() {
+    const t = this.lastTurn;
+    this.lastTurn = null;
+    if (!t || (!t.transcript && !t.reply)) return;
+    this.thread.hidden = false;
+    this.thread.insertAdjacentHTML('beforeend', String(html`<div class="turn past">
+      ${t.transcript ? html`<div class="msg me"><div class="msg-b">${t.transcript}</div></div>` : ''}
+      ${t.reply ? html`<div class="msg lk"><span class="lk-av" aria-hidden="true"><i></i><i></i></span><div class="bubble ai">${t.reply}</div></div>` : ''}
+      ${raw(t.answer ?? '')}</div>`));
+    // Sin botones en lo archivado: las acciones son del turno actual
+    this.thread.querySelectorAll('.turn.past .ans-chips').forEach((n) => n.remove());
+    const turns = this.thread.querySelectorAll('.turn.past');
+    for (let k = 0; k < turns.length - MAX_PAST_TURNS; k++) turns[k].remove();
+  }
+
+  /** "Abre reportes": se cierra la hoja y se abre la pantalla */
+  goTo(route) {
+    if (!route) return;
+    haptic.tap();
+    this.endConversation();
+    this.sheet.close();
+    setTimeout(() => { location.hash = `#/${route}`; }, 120);
   }
 
   /** Primera propuesta del turno: la lista nueva reemplaza a la anterior (la IA siempre devuelve la lista completa) */
@@ -548,7 +620,7 @@ class VoiceSession {
     this.transcript = turn.transcript || this.transcript;
     if (!turn.started) {
       // Sin tarjetas nuevas: si fue un registro (solo pregunta) no queda nada pendiente; si fue consulta o saludo se conservan
-      this.proposals = RECORD_INTENTS.includes(done.intent) && !done.empty ? [] : prev;
+      this.proposals = !NON_RECORD.includes(done.intent) && !done.empty ? [] : prev;
       const box = this.result.querySelector('.proposals');
       box.classList.remove('stale');
       box.innerHTML = String(renderProposals(this.proposals));
@@ -556,7 +628,19 @@ class VoiceSession {
     }
     this.unbindProposals?.refreshActions?.();
     this.lastQuestion = done.question || null;
-    const isQuery = done.intent === 'query' || done.intent === 'unknown';
+    const isQuery = done.intent === 'query' || done.intent === 'unknown' || done.intent === 'navigate';
+    this.lastTurn = { transcript: turn.transcript, reply: done.question || done.reply || '', answer: turn.answer ? renderAnswer(turn.answer) : '' };
+    if (done.intent === 'navigate' && (done.nav || turn.nav)) {
+      this.showBubble(done.reply, false);
+      this.setPhase('result');
+      this.setStatus('');
+      haptic.success();
+      this.orb.cue?.('ok');
+      this.talk(done.reply);
+      setTimeout(() => this.goTo((done.nav || turn.nav).route), 650);
+      return;
+    }
+    if (turn.answer?.metric === 'projection') { this.finishProjection(done, turn); return; }
     const sum = summarize(this.proposals);
     const grouped = sum.count > 1 || sum.pending > 0; // el encabezado ya resume: no hace falta la burbuja
     if (done.question) this.showBubble(done.question, true);
@@ -572,6 +656,29 @@ class VoiceSession {
     this.updateFooter();
     this.sheet.expand();
     this.respond(done);
+    haptic.success();
+    this.orb.cue?.('ok');
+  }
+
+  /** Proyección del mes: la calcula el teléfono con el mismo modelo de Reportes (sin tokens) */
+  async finishProjection(done, turn) {
+    this.setPhase('result');
+    this.setStatus('');
+    this.showBubble('Calculo cómo cierras el mes…', false, true);
+    try {
+      const { text, card } = await projectionAnswer();
+      if (this.destroyed) return;
+      this.result.querySelector('.answer-slot').innerHTML = card;
+      this.showBubble(text, false, true);
+      this.lastTurn = { transcript: turn.transcript, reply: text, answer: card };
+      this.respond({ ...done, reply: text });
+    } catch (err) {
+      console.error('[proyección]', err);
+      this.result.querySelector('.answer-slot').innerHTML = '';
+      this.showBubble('No pude calcular tu proyección ahora. Mírala en Reportes.', false);
+    }
+    this.result.querySelector('.turn-actions').innerHTML = String(
+      html`<div class="center mt-6"><button class="btn btn-ghost btn-sm" data-act="restart">${icon('mic', { size: 16 })}Preguntar otra cosa</button></div>`);
     haptic.success();
     this.orb.cue?.('ok');
   }
@@ -611,7 +718,7 @@ class VoiceSession {
       box.dataset.key = key;
       box.innerHTML = String(html`<div class="ps-cats">${s.cats.map((c, k) => html`<span class="ps-cat" style="--k:${k}">${catIcon(c)}</span>`)}</div>
         <div class="ps-text"><div class="ps-title">Encontré <b>${s.count} ${s.noun}</b>${catsLabel}</div>
-          <div class="ps-total">Total <b class="num ps-amount">${money(this.shownTotal ?? 0)}</b>${s.pending ? html` <span class="ps-pend">+ ${s.pending} ${s.pending === 1 ? 'pendiente' : 'pendientes'}</span>` : ''}</div></div>`);
+          ${s.noun.startsWith('cambio') ? html`<div class="ps-total">Revisa y confirma</div>` : html`<div class="ps-total">Total <b class="num ps-amount">${money(this.shownTotal ?? 0)}</b>${s.pending ? html` <span class="ps-pend">+ ${s.pending} ${s.pending === 1 ? 'pendiente' : 'pendientes'}</span>` : ''}</div>`}</div>`);
       if (!first) { box.classList.remove('bump'); void box.offsetWidth; box.classList.add('bump'); }
     }
     this.tweenTotal(box.querySelector('.ps-amount'), s.total);
@@ -656,7 +763,11 @@ class VoiceSession {
     if (this.phase === 'result' && this.wasMissing && !missing && !this.lastQuestion) this.setStatus('¡Completo!', 'Revisa y confirma');
     this.wasMissing = missing > 0;
     const total =pending.filter((p) => p.kind === 'transaction' && p.type === 'expense' && !missingAmount(p)).reduce((s, p) => s + (p.amount || 0), 0);
-    const label = missing ? `Falta ${missing} ${missing === 1 ? 'monto' : 'montos'}` : pending.length === 1 ? 'Confirmar' : `Confirmar todo (${pending.length})`;
+    const one = pending.length === 1 ? pending[0].kind : null;
+    const label = missing ? `Falta ${missing} ${missing === 1 ? 'monto' : 'montos'}`
+      : one === 'delete' ? 'Sí, borrar' : one === 'edit' ? 'Guardar cambio' : one === 'cancel_subscription' ? 'Sí, cancelar'
+      : one === 'budget' || one === 'daily_limit' ? 'Guardar' : ['goal', 'account', 'category', 'card'].includes(one) ? 'Crear'
+      : pending.length === 1 ? 'Confirmar' : `Confirmar todo (${pending.length})`;
     const tpl = html`<div class="confirm-bar">
       <button class="btn btn-ghost btn-sm" data-act="restart">Cancelar</button>
       <button class="btn btn-accent grow" data-act="confirm-all" ${missing ? 'disabled aria-disabled="true"' : ''}>${icon(missing ? 'clock' : 'check', { stroke: 2.4 })}<span class="btn-label">${label}${total && !missing ? ` · ${money(total)}` : ''}</span>${raw(ORB_SPINNER)}</button>
@@ -719,6 +830,7 @@ class VoiceSession {
       <div class="saved-title">¡Listo!</div>
     </div>`);
     this.stage.hidden = true;
+    this.thread.hidden = true;
   }
 
   reset() {
@@ -729,6 +841,9 @@ class VoiceSession {
     this.shownTotal = 0;
     this.proposals = [];
     this.lastQuestion = null;
+    this.lastTurn = null;
+    this.thread.innerHTML = '';
+    this.thread.hidden = true;
     this.result.hidden = true;
     this.result.innerHTML = '';
     this.stage.hidden = false;

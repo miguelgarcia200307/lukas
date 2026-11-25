@@ -5,9 +5,10 @@ export const budgetStatus = () => rpc('budget_status');
 
 export async function saveBudget({ id, category_id, period, amount, alert_thresholds = [80, 100] }) {
   const row = { category_id: category_id || null, period, amount, alert_thresholds };
-  if (id) unwrap(await from('budgets').update(row).eq('id', id));
-  else unwrap(await from('budgets').insert(row));
+  const saved = id ? unwrap(await from('budgets').update(row).eq('id', id).select().single())
+    : unwrap(await from('budgets').insert(row).select().single());
   refresh('budgets'); // en segundo plano: actualiza la pantalla sin retener el botón
+  return saved; // la fila guardada (el asistente la usa para poder deshacer)
 }
 
 export async function deleteBudget(id) {

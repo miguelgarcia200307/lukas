@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ui-test-budget" content="20000">
+<title>Prueba · Asistente 2.0</title>
+<script type="importmap">{ "imports": {
+  "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/+esm": "./fixtures/supabase-stub.js",
+  "../../js/voice/speech.js": "./fixtures/voice-stubs.js",
+  "../../js/voice/recorder.js": "./fixtures/voice-stubs.js",
+  "../../js/api/ai.js": "./fixtures/voice-stubs.js"
+} }</script>
+<style>#results { display: none; }</style>
+</head><body><div id="toast-root"></div><pre id="results"></pre>
+<script type="module">
+// Asistente 2.0 en la hoja de voz real: ideas para empezar, tarjetas de respuesta con acciones, conversación con
+// historial, corregir/borrar/crear con confirmación y deshacer, y "abre reportes". Función, micrófono y voz son dobles.
+const results = [];
+const check = (name, ok, extra = '') => results.push({ name, ok: !!ok, extra: String(extra) });
+const done = () => { document.getElementById('results').textContent = 'RESULTS:' + JSON.stringify(results); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 6000) => { for (let t = 0; t < ms; t += 25) { if (f()) return true; await wait(25); } return false; };
+window.addEventListener('error', (e) => { check('sin errores de JS', false, e.error?.stack ?? e.message); done(); });
+window.addEventListener('unhandledrejection', (e) => { check('sin promesas rechazadas', false, e.reason?.stack ?? e.reason); });
+try {
+  window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+  const realMM = window.matchMedia.bind(window);
+  window.matchMedia = (q) => (q.includes('prefers-reduced-motion') ? { matches: true, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} } : realMM(q));
+
+  const { state } = await import('../../js/state.js');
+  state.profile = { user_id: 'u1', name: 'Prueba', voice_reply: true, voice_autosend: true, default_account_id: 'acc', daily_limit: 40000 };
+  state.categories = [
+    { id: 'food', name: 'Comida y restaurantes', kind: 'expense', system_key: 'food', icon: 'utensils', color: '#F08A4B' },
+    { id: 'transp', name: 'Transporte', kind: 'expense', system_key: 'transport', icon: 'car', color: '#3D8BE0' },
+  ];
+  state.accounts = [{ id: 'acc', name: 'Efectivo', type: 'cash', balance: 100000 }];
+  state.budgets = [];
+  const calls = [];
+  window.__rpc = (fn, args) => { calls.push([fn, args]); return fn === 'create_transactions' ? args.p_rows.map((r) => r.id) : null; };
+
+  const tx = { id: 'tx1', type: 'expense', amount: 18000, occurred_at: new Date(Date.now() - 864e5).toISOString(), description: 'Almuerzo', category_id: 'food',
+    account_id: 'acc', card_id: null, to_account_id: null, to_card_id: null, debt_id: null, goal_id: null, source: 'voice', items: [] };
+  const breakdown = { metric: 'breakdown', label: 'este mes', search: null, txType: null, data: { total: 1000000, prev_total: 800000, count: 30,
+    rows: [['food', 'Comida y restaurantes', '#F08A4B', 'utensils', 420000, 300000], ['transp', 'Transporte', '#3D8BE0', 'car', 210000, 220000]] } };
+  const overview = { metric: 'overview', label: 'este mes', data: { month_expense: 1000000, month_income: 2500000, prev_expense: 900000, balance: 3200000, card_debt: 450000, top: ['Comida y restaurantes', 420000], today_expense: 15000, daily_limit: 40000 } };
+  const queue = [
+    { events: [['transcript', { text: '¿En qué gasto más?' }], ['answer', breakdown]],
+      done: { intent: 'query', reply: 'Este mes en lo que más gastas es Comida y restaurantes: $420.000, el 42%.', question: null, state: '' } },
+    { events: [['transcript', { text: '¿Cómo voy?' }], ['answer', overview]],
+      done: { intent: 'query', reply: 'Este mes llevas $1.000.000 en gastos y $2.500.000 en ingresos.', question: null, state: '' } },
+    { events: [['transcript', { text: 'El almuerzo de ayer fue 20 mil, no 18' }],
+      ['proposal', { kind: 'edit', tx, changes: { amount: 20000 }, alternatives: [{ ...tx, id: 'tx2', description: 'Almuerzo con Juan', amount: 25000 }], say: 'cambio almuerzo de ayer de $18.000 a $20.000' }]],
+      done: { intent: 'edit_transaction', reply: 'Listo: cambio almuerzo de ayer de $18.000 a $20.000. ¿Lo cambio?', question: null, state: '{"l":[],"q":null,"s":[20000,18000]}' } },
+  ];
+  window.__assistant = () => queue.shift();
+
+  const { openVoice } = await import('../../js/voice/voice-sheet.js');
+  // 0) Ideas para empezar
+  let s = openVoice({});
+  await wait(60);
+  const ideas = s.root.querySelectorAll('.voice-ideas .vi');
+  check('ideas: 8 cosas que Lukas sabe hacer', ideas.length === 8, ideas.length);
+  check('ideas: visibles al abrir', !s.root.querySelector('.voice-ideas').hidden);
+
+  // 1) Consulta con tarjeta rica
+  s.sendText('¿En qué gasto más?');
+  await until(() => s.phase === 'result');
+  const ans = s.root.querySelector('.answer-slot .answer[data-metric="breakdown"]');
+  check('respuesta: tarjeta de desglose', !!ans);
+  check('respuesta: barras por categoría', ans?.querySelectorAll('.ans-row').length === 2, ans?.querySelectorAll('.ans-row').length);
+  check('respuesta: comparación con el periodo anterior', ans?.querySelector('.ans-delta.bad')?.textContent.includes('25%'), ans?.querySelector('.ans-delta')?.textContent);
+  check('respuesta: lo que dijiste a la derecha y Lukas con su avatar', !!s.root.querySelector('.voice-result .msg.me') && !!s.root.querySelector('.voice-result .msg.lk .lk-av'));
+  check('respuesta: acciones sugeridas', s.root.querySelectorAll('.voice-result .ans-chips .chip').length >= 2);
+  check('ideas: se esconden en la respuesta', s.root.querySelector('.voice-ideas').hidden);
+
+  // 2) Toca una acción sugerida → nueva pregunta; la anterior queda en la conversación
+  s.root.querySelector('.ans-chips [data-say]').click();
+  await until(() => s.root.querySelector('.answer-slot .answer[data-metric="overview"]'));
+  await until(() => s.phase === 'result');
+  const past = s.root.querySelectorAll('.voice-thread .turn.past');
+  check('historial: el turno anterior queda arriba', past.length === 1 && /en qué gasto más/i.test(past[0].textContent), past.length);
+  check('historial: conserva la tarjeta sin botones', !!past[0]?.querySelector('.answer') && !past[0]?.querySelector('.ans-chips'));
+  check('resumen: 4 cifras del mes', s.root.querySelectorAll('.answer-slot .ans-tile').length === 4);
+
+  // 3) Corregir: tarjeta con antes → después, "¿era otro?" y guardar con deshacer
+  s.sendText('El almuerzo de ayer fue 20 mil, no 18');
+  await until(() => s.root.querySelector('.proposal.action'));
+  await until(() => s.phase === 'result');
+  const card = s.root.querySelector('.proposal.action');
+  check('corregir: muestra el movimiento y el cambio', /Almuerzo/.test(card?.querySelector('.p-tx')?.textContent) && card?.querySelector('.p-diff s')?.textContent.includes('18.000'));
+  check('corregir: el nuevo monto es editable', card?.querySelector('[data-f="ch.amount"]')?.value === '20.000', card?.querySelector('[data-f="ch.amount"]')?.value);
+  check('corregir: Lukas lo dice', window.__spoken.some((t) => /cambio almuerzo de ayer/i.test(t) && /Lo cambio/.test(t)), window.__spoken.at(-1));
+  check('corregir: botón "Guardar cambio"', /Guardar cambio/.test(s.root.querySelector('[data-act="confirm-all"]')?.textContent ?? ''), s.root.querySelector('[data-act="confirm-all"]')?.textContent);
+  card.querySelector('[data-act="alt"]').click();
+  check('corregir: "¿era otro?" cambia el movimiento', /Almuerzo con Juan/.test(s.root.querySelector('.proposal.action .p-tx')?.textContent));
+  const inp = s.root.querySelector('[data-f="ch.amount"]');
+  inp.value = '22000'; inp.dispatchEvent(new Event('input', { bubbles: true }));
+  check('corregir: escribir el monto lo formatea', inp.value === '22.000', inp.value);
+  s.root.querySelector('[data-act="confirm-all"]').click();
+  await until(() => calls.some(([fn]) => fn === 'update_transaction'));
+  const upd = calls.find(([fn]) => fn === 'update_transaction')?.[1];
+  check('corregir: guarda solo el cambio', upd?.p_id === 'tx2' && upd?.p_row?.amount === 22000 && Object.keys(upd.p_row).length === 1, JSON.stringify(upd));
+  await until(() => document.querySelector('.toast'));
+  const undoBtn = [...document.querySelectorAll('.toast button')].find((b) => /Deshacer/.test(b.textContent));
+  check('corregir: se puede deshacer', !!undoBtn);
+  undoBtn?.click();
+  await until(() => calls.filter(([fn]) => fn === 'update_transaction').length === 2);
+  check('deshacer: vuelve al monto anterior', calls.filter(([fn]) => fn === 'update_transaction')[1]?.[1]?.p_row?.amount === 25000);
+  await wait(400);
+
+  // 4) Borrar y crear presupuesto en otra sesión
+  window.__assistant = () => ({ events: [['transcript', { text: 'Borra el último gasto y ponme un presupuesto de 600 mil para comida' }],
+    ['proposal', { kind: 'delete', tx, alternatives: [], say: 'borro almuerzo de $18.000 de ayer' }],
+    ['proposal', { kind: 'budget', category_id: 'food', period: 'monthly', amount: 600000, say: 'presupuesto de $600.000 al mes para Comida y restaurantes' }]],
+    done: { intent: 'create_transactions', reply: 'Son dos cambios.', question: null, state: '' } });
+  s = openVoice({ text: 'Borra el último gasto y ponme un presupuesto de 600 mil para comida' });
+  await until(() => s.root.querySelectorAll('.proposal.action').length === 2);
+  await until(() => s.phase === 'result');
+  check('borrar: tarjeta en rojo con el movimiento tachado', !!s.root.querySelector('.proposal.action.danger .p-tx.strike'));
+  check('presupuesto: monto y categoría', s.root.querySelector('.proposal.action [data-f="amount"]')?.value === '600.000' && s.root.querySelector('select[data-f="category_id"]')?.value === 'food');
+  check('resumen: cuenta "cambios" y no suma un total de plata', /2 cambios/.test(s.root.querySelector('.p-summary')?.textContent ?? ''), s.root.querySelector('.p-summary')?.textContent);
+  s.root.querySelector('[data-act="confirm-all"]').click();
+  await until(() => calls.some(([fn]) => fn === 'delete_transactions'));
+  check('borrar: borra el movimiento', calls.find(([fn]) => fn === 'delete_transactions')?.[1]?.p_ids?.[0] === 'tx1');
+  await wait(1300);
+
+  // 5) "Abre reportes": cierra la hoja y navega
+  window.__assistant = () => ({ events: [['transcript', { text: 'Abre reportes' }], ['navigate', { route: 'reportes', label: 'Reportes' }]],
+    done: { intent: 'navigate', reply: 'Te llevo a Reportes.', nav: { route: 'reportes', label: 'Reportes' }, question: null, state: '' } });
+  s = openVoice({ text: 'Abre reportes' });
+  check('navegar: va a Reportes', await until(() => location.hash === '#/reportes'), location.hash);
+  check('navegar: cierra la hoja', await until(() => s.sheet.closed));
+} catch (e) { check('sin excepciones', false, e.stack || e.message); }
+done();
+</script></body></html>

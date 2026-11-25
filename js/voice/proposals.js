@@ -18,6 +18,10 @@ import { contribute } from '../api/goals.js';
 import { learnCategoryHints } from '../api/ai.js';
 import { toast } from '../ui/toast.js';
 import { runSave } from '../ui/submit.js';
+import { ACTION_KINDS, ACTION_RENDER, MONEY_FIELDS, actionAmount, actionInput, actionLabel, saveAction, validateAction } from './actions.js';
+
+/** Tarjetas que mueven plata (suman en el total); las de acción (crear, corregir, borrar) no */
+const MONEY_KINDS = new Set(['transaction', 'card_payment', 'debt_payment', 'subscription', 'goal_contribution', 'transfer']);
 
 const toastErr = (m) => toast(m, { type: 'err' });
 
@@ -101,10 +105,11 @@ function txCard(p, i, list = [p]) {
 
 function savedCard(p, i) {
   const cat = p.kind === 'transaction' ? categoryById(p.category_id) : null;
+  const action = ACTION_KINDS.has(p.kind);
   return html`<article class="proposal saved" data-i="${i}" style="--i:${i};--c:${cat?.color ?? '#12875A'}">
     <span class="p-saved-check">${icon('check', { size: 16, stroke: 2.6 })}</span>
-    <span class="grow ellipsis"><b>Guardado</b> · ${cat?.name ?? p.description ?? p.name ?? ''}</span>
-    <b class="num">${money(p.amount)}</b>
+    <span class="grow ellipsis">${action ? actionLabel(p) : html`<b>Guardado</b> · ${cat?.name ?? p.description ?? p.name ?? ''}`}</span>
+    <b class="num">${money(action ? actionAmount(p) : p.amount)}</b>
   </article>`;
 }
 
@@ -185,7 +190,7 @@ function transferCard(p, i) {
   </article>`;
 }
 
-const RENDER = { transaction: txCard, card_payment: cardPaymentCard, debt_payment: debtCard, subscription: subscriptionCard, goal_contribution: goalCard, transfer: transferCard };
+const RENDER = { transaction: txCard, card_payment: cardPaymentCard, debt_payment: debtCard, subscription: subscriptionCard, goal_contribution: goalCard, transfer: transferCard, ...ACTION_RENDER };
 
 /** Una tarjeta (en el contexto de la lista completa, para saber con cuáles se puede unir) */
 export function renderOne(p, i, list) {
@@ -205,8 +210,10 @@ export function summarize(list) {
   const pending = active.filter(missingAmount);
   const cats = [...new Set(txs.map((p) => p.category_id).filter(Boolean))].map((id) => categoryById(id)).filter(Boolean);
   const kinds = new Set(txs.map((p) => p.type));
-  const noun = txs.length === active.length && kinds.size === 1 ? ([...kinds][0] === 'income' ? ['ingreso', 'ingresos'] : ['gasto', 'gastos']) : ['movimiento', 'movimientos'];
-  const total = active.filter((p) => !missingAmount(p)).reduce((s, p) => s + (p.amount || 0), 0);
+  const actions = active.filter((p) => ACTION_KINDS.has(p.kind)).length;
+  const noun = txs.length === active.length && kinds.size === 1 ? ([...kinds][0] === 'income' ? ['ingreso', 'ingresos'] : ['gasto', 'gastos'])
+    : actions === active.length ? ['cambio', 'cambios'] : ['movimiento', 'movimientos'];
+  const total = active.filter((p) => MONEY_KINDS.has(p.kind) && !missingAmount(p)).reduce((s, p) => s + (p.amount || 0), 0);
   return { count: active.length, noun: active.length === 1 ? noun[0] : noun[1], cats, total, pending: pending.length, saved: list.filter((p) => p._status === 'saved').length };
 }
 
@@ -319,6 +326,12 @@ export function bindProposals(container, list, { onChange, onAnswerVoice, onSave
     if (!p) return;
     const f = inp.dataset.f;
     if (f === 'answer') { const v = parseAmount(inp.value); inp.value = v ? number(v) : ''; return; }
+    // Tarjetas de acción (corregir, crear…): sus campos propios
+    if (actionInput(p, f, inp.value, parseAmount)) {
+      if (MONEY_FIELDS.has(f)) { const v = parseAmount(inp.value); inp.value = v ? number(v) : ''; }
+      onChange?.();
+      return;
+    }
     if (f === 'amount' || f === 'interest') {
       const v = parseAmount(inp.value);
       inp.value = v ? number(v) : '';
@@ -330,7 +343,11 @@ export function bindProposals(container, list, { onChange, onAnswerVoice, onSave
   });
   const offChange = on(container, 'change', 'select[data-f], input[type="date"][data-f]', (e, inp) => {
     const p = get(inp);
-    if (p) { p[inp.dataset.f] = inp.value || null; onChange?.(); }
+    if (!p) return;
+    p[inp.dataset.f] = inp.value || null;
+    // Cambia lo que muestra la tarjeta (las categorías padre según el tipo, el aviso de presupuesto existente)
+    if (['cat_kind', 'category_id', 'period'].includes(inp.dataset.f) && ACTION_KINDS.has(p.kind)) { if (inp.dataset.f === 'cat_kind') p.parent_id = null; rerender(p); }
+    onChange?.();
   });
   const offClick = on(container, 'click', '[data-act]', async (e, b) => {
     const p = get(b);
@@ -344,6 +361,14 @@ export function bindProposals(container, list, { onChange, onAnswerVoice, onSave
     } else if (act === 'answer') {
       const inp = b.closest('.proposal').querySelector('[data-f="answer"]');
       if (!complete(p, parseAmount(inp?.value))) { inp?.focus(); b.closest('.proposal').classList.add('shake'); setTimeout(() => b.closest('.proposal')?.classList.remove('shake'), 500); }
+    } else if (act === 'alt') {
+      // "¿Era otro?": se cambia por el movimiento elegido
+      const k = Number(b.dataset.k);
+      const alt = p.alternatives?.[k];
+      if (alt) { p.alternatives[k] = p.tx; p.tx = alt; rerender(p); onChange?.(); }
+    } else if (act === 'ch-cat') {
+      const id = await pickCategory({ kind: p.changes?.type ?? (p.tx?.type === 'income' ? 'income' : 'expense'), selected: p.changes?.category_id });
+      if (id) { p.changes = { ...p.changes, category_id: id }; rerender(p); onChange?.(); }
     } else if (act === 'answer-mic') {
       onAnswerVoice?.(p);
     } else if (act === 'item') {
@@ -392,6 +417,7 @@ export const pendingProposals = (list) => list.filter((p) => !p._status || p._st
 
 export function validateProposal(p) {
   if (missingAmount(p)) return `Falta el monto de ${(p.description || 'un gasto').toLowerCase()}`;
+  if (ACTION_KINDS.has(p.kind)) return validateAction(p);
   if (!(p.amount > 0)) return 'Falta el monto';
   if (p.kind === 'transaction' && !p.payment?.id) return 'Elige con qué pagaste';
   if (p.kind === 'card_payment' && (!p.card_id || !p.account_id)) return 'Elige la tarjeta y la cuenta';
@@ -445,6 +471,9 @@ export async function saveProposals(list, { transcript } = {}) {
       undos.push(() => deleteSubscription(row.id));
     } else if (p.kind === 'goal_contribution') {
       await contribute({ goalId: p.goal_id, amount: p.amount, accountId: p.account_id || null, date: p.date });
+    } else if (ACTION_KINDS.has(p.kind)) {
+      const undo = await saveAction(p);
+      if (undo) undos.push(undo);
     } else if (p.kind === 'transfer') {
       const to = state.accounts.find((a) => a.id === p.to_account_id)?.name;
       const { ids } = await createTransactions([{
