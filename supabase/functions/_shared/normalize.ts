@@ -26,7 +26,8 @@ interface Tok { raw: string; f: string; kind: "word" | "num" | "space" | "punct"
 
 function tokenize(text: string): Tok[] {
   const out: Tok[] = [];
-  const re = /\$?\s?\d+(?:[.,]\d+)*(?:\s?[kK]\b)?|[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+|\s+|[^\sA-Za-zÁÉÍÓÚÜÑáéíóúüñ\d]+/g;
+  // Primero los miles con espacio ("30 000") o con apóstrofo de millones ("1'500.000"), como a veces los escribe Whisper
+  const re = /\$?\s?\d{1,3}(?:[ '’]\d{3})+(?:[.,]\d{3})*(?!\d)(?:\s?[kK]\b)?|\$?\s?\d+(?:[.,]\d+)*(?:\s?[kK]\b)?|[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+|\s+|[^\sA-Za-zÁÉÍÓÚÜÑáéíóúüñ\d]+/g;
   for (const m of text.matchAll(re)) {
     const raw = m[0];
     const kind = /^\s+$/.test(raw) ? "space" : /\d/.test(raw) ? "num" : /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+$/.test(raw) ? "word" : "punct";
@@ -39,13 +40,14 @@ function tokenize(text: string): Tok[] {
 function parseDigits(raw: string): { n: number; k: boolean; money: boolean } | null {
   const money = raw.includes("$");
   const k = /[kK]\s*$/.test(raw);
-  let s = raw.replace(/[$kK\s]/g, "").replace(/[.,]+$/, "");
+  const grouped = /\d[ '’]\d{3}/.test(raw);
+  let s = raw.replace(/[$kK\s'’]/g, "").replace(/[.,]+$/, "");
   if (!s) return null;
   if (/^\d{1,3}([.,]\d{3})+$/.test(s)) s = s.replace(/[.,]/g, "");
   else if (/^\d+[.,]\d{1,2}$/.test(s)) s = s.replace(",", ".");
   else if (/[.,]/.test(s)) s = s.replace(/[.,]/g, "");
   const n = Number(s);
-  return Number.isFinite(n) ? { n, k, money: money || /[.,]\d{3}/.test(raw) } : null;
+  return Number.isFinite(n) ? { n, k, money: money || grouped || /[.,]\d{3}/.test(raw) } : null;
 }
 
 export interface Normalized { text: string; amounts: number[]; numbers: number[] }
@@ -72,8 +74,13 @@ const NAME_BEFORE = new Set(["oye", "hola", "ey", "hey", "gracias", "si", "no", 
  * Reescribe montos y números a cifras. Devuelve el texto y la lista de montos/números encontrados
  * (sirve para verificar que el LLM no invente montos).
  */
+// Whisper a veces escribe "treinta y cinco" como "30 y 5" (o "treinta y 5"): "30 y 5 mil" se leía como $5000
+const TENS_WORD: Record<string, number> = { treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90 };
+const TENS_Y_UNIT = /(?<![\d.,'’])\b([3-9]0|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa) y ([1-9])\b(?![\d.,'’])/gi;
+const joinTensUnit = (s: string) => s.replace(TENS_Y_UNIT, (_, t: string, u: string) => String((TENS_WORD[t.toLowerCase()] ?? Number(t)) + Number(u)));
+
 export function normalizeText(input: string): Normalized {
-  const toks = tokenize(stripVocative(input).replace(/\s+/g, " ").trim());
+  const toks = tokenize(joinTensUnit(stripVocative(input)).replace(/\s+/g, " ").trim());
   const out: string[] = [];
   const amounts: number[] = [];
   const numbers: number[] = [];

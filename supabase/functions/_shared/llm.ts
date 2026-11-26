@@ -168,7 +168,68 @@ export async function streamChat(o: StreamOpts): Promise<StreamResult> {
 export const shouldFallback = (err: unknown) => err instanceof GroqError && (err.status === 429 || err.status >= 500);
 
 // ───────────────────────── Whisper ─────────────────────────
-export interface SttResult { text: string; model: string; ms: number }
+export interface SttResult { text: string; model: string; ms: number; logprob?: number | null; dropped?: number }
+export interface SttSegment { text?: string; avg_logprob?: number; no_speech_prob?: number; compression_ratio?: number; start?: number; end?: number }
+
+// Frases que Whisper inventa sobre silencio o ruido (aprendidas de subtítulos de YouTube)
+const HALLUCINATION = /^(?:¡?gracias(?: por (?:ver|mirar|su atenci[oó]n|tu atenci[oó]n)(?: el video)?)?|¡?muchas gracias|subt[ií]tul\w*.*|.*amara\.org.*|.*suscr[ií]b\w*.*|hasta la pr[oó]xima.*|nos vemos en el pr[oó]ximo.*|\.+|…)[.!¡]*$/i;
+const ALWAYS_FAKE = /amara\.org|suscr[ií]b|subt[ií]tul|por ver el video|nos vemos en el pr[oó]ximo/i;
+
+/**
+ * Quita los segmentos que Whisper alucina: los que su propio criterio marca como sin voz (no_speech > 0,6 y
+ * logprob < -1) y las muletillas de YouTube ("Gracias por ver", "Subtítulos de Amara.org") que añade al final
+ * de un audio con silencio o ruido. Devuelve el texto limpio y la confianza media (logprob ponderado por duración).
+ */
+export function cleanSegments(segs: SttSegment[]): { text: string; logprob: number | null; dropped: number } {
+  const kept: SttSegment[] = [];
+  let dropped = 0;
+  for (const s of segs) {
+    const t = String(s.text ?? "").trim();
+    if (!t) continue;
+    const ns = s.no_speech_prob ?? 0, lp = s.avg_logprob ?? 0;
+    const fake = (ns > 0.6 && lp < -1) || ALWAYS_FAKE.test(t) || (HALLUCINATION.test(t) && (ns > 0.3 || lp < -0.7));
+    if (fake) { dropped++; continue; }
+    kept.push({ ...s, text: t });
+  }
+  let w = 0, sum = 0;
+  for (const s of kept) {
+    if (typeof s.avg_logprob !== "number") continue;
+    const d = Math.max(0.1, (s.end ?? 0) - (s.start ?? 0));
+    w += d; sum += s.avg_logprob * d;
+  }
+  return { text: kept.map((s) => s.text).join(" ").replace(/\s+/g, " ").trim(), logprob: w ? Math.round((sum / w) * 100) / 100 : null, dropped };
+}
+
+const foldWords = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9ñ ]+/g, " ").split(/\s+/).filter(Boolean);
+/**
+ * ¿Whisper copió el prompt? Con audio poco claro a veces "transcribe" el vocabulario de ejemplo ("me gasté 30 lucas en
+ * el almuerzo, 5.000 de bus…"), lo que inventaría gastos. 8 palabras seguidas idénticas al prompt no las dice nadie.
+ */
+export function echoesPrompt(text: string, prompt: string, run = 8): boolean {
+  const t = foldWords(text), p = foldWords(prompt);
+  if (t.length < run || p.length < run) return false;
+  const grams = new Set<string>();
+  for (let i = 0; i + run <= p.length; i++) grams.add(p.slice(i, i + run).join(" "));
+  for (let i = 0; i + run <= t.length; i++) if (grams.has(t.slice(i, i + run).join(" "))) return true;
+  return false;
+}
+
+/**
+ * Prompt de Whisper con la última pregunta de Lukas al final: Whisper lo trata como lo que se dijo justo antes, y así
+ * acierta mucho más las respuestas cortas ("con Nequi", "ocho lucas"). Se recorta el vocabulario para no pasar del
+ * límite de 224 tokens (Whisper conserva el final del prompt).
+ */
+export function promptWithContext(prompt: string, context: string | null | undefined, maxChars = 560): string {
+  const q = String(context ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+  if (!q) return prompt;
+  let base = prompt;
+  while (base.length + q.length + 1 > maxChars) {
+    const cut = base.lastIndexOf(",", base.length - 2);
+    if (cut < 200) { base = base.slice(0, Math.max(0, maxChars - q.length - 1)); break; }
+    base = base.slice(0, cut) + ".";
+  }
+  return `${base} ${q}`;
+}
 export async function transcribe(o: {
   apiKey: string; audio: Blob; filename: string; prompt: string; model: string; timeoutMs?: number; signal?: AbortSignal;
 }): Promise<SttResult> {
@@ -180,7 +241,7 @@ export async function transcribe(o: {
     form.append("model", o.model);
     form.append("language", "es");
     form.append("temperature", "0");
-    form.append("response_format", "text");
+    form.append("response_format", "verbose_json"); // segmentos con su confianza: permite descartar alucinaciones
     if (o.prompt) form.append("prompt", o.prompt);
     const res = await fetch(`${BASE}/audio/transcriptions`, {
       method: "POST", headers: { Authorization: `Bearer ${o.apiKey}` }, body: form, signal: ab.signal,
@@ -192,9 +253,14 @@ export async function transcribe(o: {
       throw err;
     }
     const raw = await res.text();
-    let text = raw;
-    if (raw.trim().startsWith("{")) { try { text = JSON.parse(raw).text ?? ""; } catch { /* texto plano */ } }
-    return { text: text.trim(), model: o.model, ms: Date.now() - t0 };
+    let j: { text?: string; segments?: SttSegment[] } | null = null;
+    if (raw.trim().startsWith("{")) { try { j = JSON.parse(raw); } catch { /* texto plano */ } }
+    if (j && Array.isArray(j.segments) && j.segments.length) {
+      const c = cleanSegments(j.segments);
+      return { text: c.text, model: o.model, ms: Date.now() - t0, logprob: c.logprob, dropped: c.dropped };
+    }
+    const text = j ? String(j.text ?? "") : raw;
+    return { text: text.trim(), model: o.model, ms: Date.now() - t0, logprob: null, dropped: 0 };
   } catch (err) {
     if ((err as Error).name === "AbortError") throw new GroqError(504, ab.timedOut() ? `${o.model}: tiempo agotado` : `${o.model}: cancelado`);
     if (err instanceof GroqError) throw err;

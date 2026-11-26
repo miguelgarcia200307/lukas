@@ -43,7 +43,7 @@ const dollar = (v) => `$v$${String(v).replace(/\$v\$/g, '')}$v$`;
 // Valores por defecto = los elegidos con el banco de pruebas (scripts/ai-eval/report.md).
 const AI_DEFAULTS = {
   GROQ_CHAT_MODEL: 'qwen/qwen3.8-27b', GROQ_CHAT_FALLBACK: 'openai/gpt-oss-120b', GROQ_REASONING_EFFORT: 'low',
-  GROQ_STT_MODEL: 'whisper-large-v3-turbo', GROQ_STT_FALLBACK: 'whisper-large-v3', AI_DAILY_CAPACITY: '290', AI_FEWSHOT: 'off',
+  GROQ_STT_MODEL: 'whisper-large-v3', GROQ_STT_FALLBACK: 'whisper-large-v3-turbo', AI_DAILY_CAPACITY: '290', AI_FEWSHOT: 'off',
 };
 async function aiConfig() {
   const res = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` } });

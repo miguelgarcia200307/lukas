@@ -3,8 +3,8 @@
 // Liviana a propósito: sin supabase-js ni otras dependencias (arranque en frío mínimo).
 import { corsHeaders, errorResponse, HttpError, json, preflight } from "../_shared/cors.ts";
 import { insertRow, rpc, verifyUser, warmJwks } from "../_shared/jwt.ts";
-import { type Built, buildContext, type RawCtx } from "../_shared/brain.ts";
-import { GroqError, orderModels, quotaSnapshot, shouldFallback, transcribe } from "../_shared/llm.ts";
+import { type Built, buildContext, parseState, type RawCtx } from "../_shared/brain.ts";
+import { echoesPrompt, GroqError, orderModels, promptWithContext, quotaSnapshot, shouldFallback, transcribe } from "../_shared/llm.ts";
 import { runTurn } from "../_shared/pipeline.ts";
 import { normalizeText } from "../_shared/normalize.ts";
 import { type Expect, parseExpect, quickIntent } from "../_shared/quick.ts";
@@ -14,7 +14,8 @@ const GROQ_API_KEY = env("GROQ_API_KEY");
 // Elegidos con el banco de pruebas (scripts/ai-eval/report.md): Qwen 3.8 27B sin razonamiento + gpt-oss-120b (cuota separada)
 const CHAT_MODELS = [...new Set([env("GROQ_CHAT_MODEL", "qwen/qwen3.8-27b"), env("GROQ_CHAT_FALLBACK", "openai/gpt-oss-120b")])];
 const EFFORT = env("GROQ_REASONING_EFFORT", "low");
-const STT_MODELS = [...new Set([env("GROQ_STT_MODEL", "whisper-large-v3-turbo"), env("GROQ_STT_FALLBACK", "whisper-large-v3")])];
+// Voz: large-v3 completo (con ruido y en respuestas cortas erró la mitad que turbo, ~40 ms más); turbo de respaldo
+const STT_MODELS = [...new Set([env("GROQ_STT_MODEL", "whisper-large-v3"), env("GROQ_STT_FALLBACK", "whisper-large-v3-turbo")])];
 const FEWSHOT = env("AI_FEWSHOT", "off") === "on";
 // Reparto justo: 2 usuarios comparten la cuenta de Groq → por defecto, la mitad de la capacidad diaria estimada
 const DAILY_CAPACITY = Number(env("AI_DAILY_CAPACITY", "290"));
@@ -131,9 +132,14 @@ Deno.serve(async (req) => {
     const cached = ctxCache.get(user.id);
     const sttAbort = new AbortController();
     const beginP = rpc(user.token, "ai_begin", { p_version: cached?.v ?? null, p_kind: audio ? "audio" : "text", p_per_minute: PER_MINUTE, p_per_day: PER_DAY });
-    const stt: { p: ReturnType<typeof transcribeWithFallback> | null; t: number } = { p: null, t: 0 };
-    const startStt = (prompt: string) => {
+    const stt: { p: ReturnType<typeof transcribeWithFallback> | null; t: number; prompt: string } = { p: null, t: 0, prompt: "" };
+    // Lo último que dijo Lukas (su pregunta) va al final del prompt de Whisper: las respuestas cortas se entienden mejor
+    const lastQuestion = parseState(state)?.q
+      ?? (mode === "amount" || expect.includes("amount") ? "¿Y cuánto te costó?" : expect.includes("confirm") ? "¿Lo guardo?" : null);
+    const startStt = (vocab: string) => {
+      const prompt = promptWithContext(vocab, lastQuestion);
       stt.t = Date.now();
+      stt.prompt = prompt;
       const ext = /mp4|m4a|aac/.test(audio!.type) ? "m4a" : /ogg/.test(audio!.type) ? "ogg" : /wav/.test(audio!.type) ? "wav" : /mpeg/.test(audio!.type) ? "mp3" : "webm";
       stt.p = transcribeWithFallback(audio!, `audio.${ext}`, prompt, sttAbort.signal);
       stt.p.catch(() => {}); // se maneja abajo
@@ -166,18 +172,21 @@ Deno.serve(async (req) => {
       const turnAbort = new AbortController();
       const total = setTimeout(() => { turnAbort.abort(); sttAbort.abort(); }, TOTAL_TIMEOUT - (Date.now() - t0));
       let transcript = text;
-      let sttMs: number | null = null, sttModel: string | null = null;
+      let sttMs: number | null = null, sttModel: string | null = null, sttLogprob: number | null = null, sttDropped = 0, echo = false;
       try {
         if (audio) {
           const r = await stt.p!;
           transcript = r.text.trim();
-          sttMs = Date.now() - stt.t; sttModel = r.model;
+          sttMs = Date.now() - stt.t; sttModel = r.model; sttLogprob = r.logprob ?? null; sttDropped = r.dropped ?? 0;
+          echo = echoesPrompt(transcript, stt.prompt);
         }
+        if (echo) transcript = ""; // copió el vocabulario de ejemplo: no es lo que dijo
         send("transcript", { text: transcript });
         if (!transcript || transcript.length < 2 || SILENCE.test(transcript)) {
           send("question", { text: "No te escuché bien, ¿me lo repites?" });
           send("done", { intent: "unknown", question: "No te escuché bien, ¿me lo repites?", reply: "No te escuché bien, ¿me lo repites?", state: state ?? "", empty: true,
-            metrics: { upload_ms: tParsed - t0, ctx_ms: tCtx - tParsed, stt_ms: sttMs, total_ms: Date.now() - t0, stt_model: sttModel } });
+            metrics: { upload_ms: tParsed - t0, ctx_ms: tCtx - tParsed, stt_ms: sttMs, total_ms: Date.now() - t0, stt_model: sttModel, stt_logprob: sttLogprob, stt_dropped: sttDropped, stt_echo: echo } });
+          if (echo || sttDropped) await insertRow(user.token, "ai_logs", { transcript: "", model: sttModel, latency_ms: Date.now() - t0, response: { empty: true, echo, dropped: sttDropped, logprob: sttLogprob } });
           return;
         }
         // Respuestas cortas de la conversación ("sí", "cancela", "8 lucas") y la respuesta a una tarjeta pendiente:
@@ -187,7 +196,7 @@ Deno.serve(async (req) => {
             ?? (mode === "amount" ? { intent: "amount" as const, amount: normalizeText(transcript).amounts[0] } : null);
           if (q) {
             send("done", { intent: q.intent, amount: q.amount ?? null, quick: true, transcript, reply: "", question: null, state: state ?? "",
-              metrics: { upload_ms: tParsed - t0, ctx_ms: tCtx - tParsed, stt_ms: sttMs, stt_model: sttModel, total_ms: Date.now() - t0 } });
+              metrics: { upload_ms: tParsed - t0, ctx_ms: tCtx - tParsed, stt_ms: sttMs, stt_model: sttModel, stt_logprob: sttLogprob, total_ms: Date.now() - t0 } });
             await insertRow(user.token, "ai_logs", { transcript, model: sttModel, latency_ms: Date.now() - t0, response: { intent: q.intent, amount: q.amount ?? null, quick: true } });
             return;
           }
@@ -198,7 +207,7 @@ Deno.serve(async (req) => {
           rpc: (fn, args) => rpc(user.token, fn, args), emit: send,
         });
         const metrics = {
-          upload_ms: tParsed - t0, ctx_ms: tCtx - tParsed, ctx_cached: !begin.ctx, stt_ms: sttMs, stt_model: sttModel,
+          upload_ms: tParsed - t0, ctx_ms: tCtx - tParsed, ctx_cached: !begin.ctx, stt_ms: sttMs, stt_model: sttModel, stt_logprob: sttLogprob, stt_dropped: sttDropped,
           ...out.metrics, total_ms: Date.now() - t0, usage: out.usage, quota: { used: begin.quota.used, limit: begin.quota.limit },
         };
         send("done", { intent: out.intent, reply: out.reply, question: out.question, pending: out.pending, query: out.query, nav: out.nav, state: out.state, model: out.model, metrics });

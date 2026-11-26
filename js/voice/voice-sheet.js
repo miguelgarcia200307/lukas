@@ -215,14 +215,15 @@ class VoiceSession {
     stopSpeaking(); // nunca grabar mientras Lukas habla
     if (!auto) { this.endConversation(); this.voiceTurn = true; }
     this.autoListen = auto;
-    haptic.start();
     this.setPhase('recording');
     this.showConvo(auto ? 'listening' : null);
     const autosend = auto || state.profile?.voice_autosend !== false;
-    if (auto) this.setStatus('Te escucho…', 'Manos libres · toca la pantalla para terminar');
-    else this.setStatus('Te escucho…', hold ? 'Suelta para enviar' : autosend ? 'Envío cuando hagas una pausa · o toca la flecha' : 'Toca el orbe o la flecha para enviar');
-    this.recorder = new Recorder({
-      onSilence: () => { if (!hold && autosend && this.phase === 'recording') this.stopAndSend(); },
+    // Respuesta corta esperada (manos libres, monto de una tarjeta, "¿lo guardo?"): se envía tras la pausa normal.
+    // Dictado libre: un poco más de paciencia, para no cortar a quien hace una pausa pensando ("me gasté… eh… 30 mil")
+    const shortAnswer = auto || !!this.answerTarget || !!this.expectFor();
+    const rec = this.recorder = new Recorder({
+      silenceMs: shortAnswer ? 1500 : 1900,
+      onSilence: () => { if (!hold && autosend && this.phase === 'recording') this.stopAndSend({ tail: false }); },
       onLevel: (lvl, freq) => this.orb.setLevel(lvl, freq),
       onTick: (s) => {
         const left = Math.max(0, MAX_RECORDING_SECONDS - s);
@@ -230,7 +231,7 @@ class VoiceSession {
         this.timerEl.classList.toggle('warn', left < 10);
         if (this.autoListen && this.phase === 'recording' && !this.recorder?.hasSpeech && s > NO_ANSWER_SECONDS) this.convoTimeout();
       },
-      onLimit: () => this.stopAndSend(),
+      onLimit: () => this.stopAndSend({ tail: false }),
       onInterrupted: () => { if (this.phase === 'recording') this.cancelRecording(); },
     });
     if (hold) {
@@ -238,7 +239,15 @@ class VoiceSession {
       window.addEventListener('pointerup', up);
     }
     try {
-      await this.recorder.start();
+      await rec.start();
+      // Si mientras se abría el micrófono el usuario canceló o cerró la hoja, no dejarlo grabando
+      if (this.recorder !== rec || this.phase !== 'recording') { rec.cancel(); return; }
+      // La señal de "habla ya" (vibración y "Te escucho…") solo cuando el micrófono de verdad está grabando:
+      // antes se mostraba mientras el navegador lo abría y se perdían las primeras palabras
+      haptic.start();
+      if (this.answerTarget) this.setStatus(this.answerTarget.question || '¿Cuánto costó?', 'Dime solo el monto');
+      else if (auto) this.setStatus('Te escucho…', 'Manos libres · toca la pantalla para terminar');
+      else this.setStatus('Te escucho…', hold ? 'Suelta para enviar' : autosend ? 'Envío cuando hagas una pausa · o toca la flecha' : 'Toca el orbe o la flecha para enviar');
     } catch (err) {
       this.endConversation();
       this.setPhase(this.proposals.length ? 'result' : 'idle');
@@ -406,7 +415,8 @@ class VoiceSession {
     }
   }
 
-  async stopAndSend() {
+  /** tail: al terminar a mano (toque o soltar) se sigue grabando un instante: se suele tocar justo con la última sílaba */
+  async stopAndSend({ tail = true } = {}) {
     if (this.phase !== 'recording') return;
     this.setPhase('thinking'); // evita un doble envío (auto-envío por silencio + toque manual)
     const wasAuto = this.autoListen;
@@ -414,8 +424,8 @@ class VoiceSession {
     this.showConvo(null);
     this.voiceTurn = true;
     const secs = this.recorder.seconds;
+    const blob = await this.recorder.stop({ tailMs: tail ? 350 : 0 }); // detiene los tracks: el micrófono queda libre antes de que Lukas hable
     const heard = this.recorder.heardVoice;
-    const blob = await this.recorder.stop(); // detiene los tracks: el micrófono queda libre antes de que Lukas hable
     if (!blob || secs < 0.5 || blob.size < 1200 || !heard) {
       this.answerTarget = null;
       if (wasAuto) { this.convoTimeout(); return; }

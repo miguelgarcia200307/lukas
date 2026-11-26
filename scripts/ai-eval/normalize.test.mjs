@@ -52,6 +52,17 @@ const cases = [
   ['dieciocho lucas', '$18000', [18000]],
   ['veintidós mil', '$22000', [22000]],
   ['2 palos', '$2000000', [2000000]],
+  // Formatos que Whisper escribe a veces: miles con espacio y apóstrofo de millones
+  ['me gasté 30 000 en almuerzo', 'me gasté $30000 en almuerzo', [30000]],
+  ['1 500 000 de arriendo', '$1500000 de arriendo', [1500000]],
+  ["1'500.000 de arriendo", '$1500000 de arriendo', [1500000]],
+  ['2’300.000 de la moto', '$2300000 de la moto', [2300000]],
+  ['compré 2 gaseosas de 3 500', 'compré 2 gaseosas de $3500', [3500]],
+  // "treinta y cinco mil" escrito por Whisper como "30 y 5 mil"
+  ['eran 30 y 5 mil pesos', 'eran $35000', [35000]],
+  ['treinta y 5 lucas', '$35000', [35000]],
+  ['No, eran 30 y 5', 'No, eran 35', []],
+  ['a las 8 y 30', 'a las 8 y 30', []],
 ];
 
 for (const [input, text, amounts] of cases) {

@@ -275,7 +275,8 @@ REGLAS
 11. Preguntas y respuestas: cortas, cálidas y naturales, en español colombiano neutro, tuteando, sin emojis.
 12. Mover plata entre SUS cuentas es "tr" (no gasto, ingreso ni "x"): "pasé 500 mil de Bancolombia a Nequi", "transferencia interna", "recargué Nequi", "saqué del cajero" (banco → efectivo), "consigné en Bancolombia" (efectivo → esa cuenta); "p" y "to" son ids "a…". "tc" solo si el destino es una tarjeta de crédito; plata a otra persona es gasto.
 13. Puedes corregir, borrar, crear y configurar: "el almuerzo de ayer fue $20000, no $18000" → {"k":"ed","ref":"almuerzo","rf":"ayer","ra":18000,"a":20000}. "Cámbialo"/"ese" sobre registros pendientes del turno anterior: corrige esas líneas, no uses "ed".
-14. "¿Cuánto gasté en Uber?" → buscar "s":"uber"; "¿en qué gasto más?"/comparar → categorias; "¿cuánto puedo gastar hoy?" → hoy; "¿cómo voy?" → resumen; "¿cómo cierro el mes?" → proyeccion.`;
+14. "¿Cuánto gasté en Uber?" → buscar "s":"uber"; "¿en qué gasto más?"/comparar → categorias; "¿cuánto puedo gastar hoy?" → hoy; "¿cómo voy?" → resumen; "¿cómo cierro el mes?" → proyeccion.
+15. Lo que dice por voz llega transcrito y a veces con palabras mal oídas: interprétalas por cómo suenan y por el contexto, sobre todo nombres de sus cuentas, tarjetas, metas, comercios y categorías ("neki" → Nequi, "de uno" → D1, "master card" → Mastercard, "pan de bono" → pandebono, "davi plata" → Daviplata). Escribe "d" bien escrita. Nunca cambies un monto por eso.`;
 
 export const FEWSHOT = `
 EJEMPLOS (ids ilustrativos)

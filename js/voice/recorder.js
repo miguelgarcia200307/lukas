@@ -1,6 +1,6 @@
 // Grabación con MediaRecorder + análisis en vivo con Web Audio (AnalyserNode).
-// Mono, 16 kHz cuando el navegador lo permite y bitrate bajo (Whisper trabaja a 16 kHz: más calidad solo alarga la subida).
-// VAD simple: detecta si hubo voz y avisa tras ~1,5 s de silencio después de hablar (auto-envío).
+// Mono, 16 kHz cuando el navegador lo permite, 48 kbps (a 24 kbps el códec borraba consonantes que Whisper necesita).
+// VAD simple: detecta si hubo voz y avisa tras una pausa después de hablar (auto-envío; 1,5 s o 1,9 s según el caso).
 import { MAX_RECORDING_SECONDS } from '../config.js';
 import { AppError } from '../api/base.js';
 import { sharedAudioContext, releaseAudioContext, audioSession } from './speech.js';
@@ -13,13 +13,13 @@ function supportedMimeType() {
 
 export const canRecord = () => !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined';
 
-const SILENCE_MS = 1500; // silencio tras hablar que dispara el auto-envío
+const SILENCE_MS = 1500; // silencio tras hablar que dispara el auto-envío (por defecto)
 const MIN_SPEECH_MS = 250; // voz mínima para considerar que el usuario habló
 const CALIBRATE_MS = 350; // ruido de fondo inicial
 
 export class Recorder {
-  constructor({ onLevel, onTick, onLimit, onInterrupted, onSilence, onSpeech } = {}) {
-    Object.assign(this, { onLevel, onTick, onLimit, onInterrupted, onSilence, onSpeech });
+  constructor({ onLevel, onTick, onLimit, onInterrupted, onSilence, onSpeech, silenceMs = SILENCE_MS } = {}) {
+    Object.assign(this, { onLevel, onTick, onLimit, onInterrupted, onSilence, onSpeech, silenceMs });
     this.chunks = [];
     this.state = 'idle';
   }
@@ -34,8 +34,10 @@ export class Recorder {
     this.ctx = sharedAudioContext();
     audioSession('play-and-record');
     try {
+      // Sin supresión de ruido del navegador: está hecha para llamadas y "lima" consonantes (s, f, ch) que Whisper
+      // necesita; Whisper ya es robusto al ruido de fondo. Se mantienen el control de ganancia y la cancelación de eco.
       this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: { ideal: 16000 } },
+        audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1, sampleRate: { ideal: 16000 } },
       });
     } catch (err) {
       audioSession('auto');
@@ -47,8 +49,9 @@ export class Recorder {
     }
 
     this.mimeType = supportedMimeType();
-    // Opus (Android/Chrome) ~24 kbps; AAC (iOS/Safari) ~32 kbps
-    const bits = /opus|webm|ogg/.test(this.mimeType) ? 24000 : 32000;
+    // Opus (Android/Chrome) 48 kbps: con ruido de calle bajó el error de Whisper ~25 % frente a 24 kbps (banco de voz);
+    // AAC (iOS/Safari) 48 kbps. Un audio típico de 6 s pesa ~36 KB: la subida casi no cambia
+    const bits = 48000;
     try {
       this.recorder = new MediaRecorder(this.stream, this.mimeType ? { mimeType: this.mimeType, audioBitsPerSecond: bits } : { audioBitsPerSecond: bits });
     } catch {
@@ -118,7 +121,7 @@ export class Recorder {
       if (!this.hasSpeech && this.speechMs >= MIN_SPEECH_MS) { this.hasSpeech = true; this.onSpeech?.(); }
     } else {
       this.noise = floor * 0.98 + Math.min(rms, threshold) * 0.02; // el piso se adapta despacio
-      if (this.hasSpeech && now - this.lastVoiceAt > SILENCE_MS && !this.silenceFired) { this.silenceFired = true; this.onSilence?.(); }
+      if (this.hasSpeech && now - this.lastVoiceAt > this.silenceMs && !this.silenceFired) { this.silenceFired = true; this.onSilence?.(); }
     }
   }
 
@@ -126,7 +129,9 @@ export class Recorder {
   /** Sin analizador (navegadores viejos) no se puede saber: se asume que habló */
   get heardVoice() { return !this.vadActive || this.hasSpeech; }
 
-  stop() {
+  /** tailMs: sigue grabando ese tiempo antes de cerrar (para no cortar la última sílaba al terminar a mano) */
+  async stop({ tailMs = 0 } = {}) {
+    if (tailMs > 0 && this.state === 'recording') await new Promise((r) => setTimeout(r, tailMs));
     return new Promise((resolve) => {
       if (!this.recorder || this.state !== 'recording') { resolve(null); return; }
       this.state = 'stopping';
