@@ -185,8 +185,22 @@ export const sh = (d, o = 0.26, dir = 'down') => {
       : `<linearGradient id="${id}" x1="0" y1="${dir === 'up' ? 1 : 0}" x2="0" y2="${dir === 'up' ? 0 : 1}"><stop offset="0" stop-color="#1B1250" stop-opacity="${o}"/><stop offset="1" stop-color="#1B1250" stop-opacity="0"/></linearGradient>`;
   return `${g}<path d="${d}" fill="${dir === 'flat' ? '#1B1250' : `url(#${id})`}"${dir === 'flat' ? ` opacity="${o}"` : ''}/>`;
 };
-/** Sombra proyectada: la misma figura corrida (queda debajo del ítem; solo asoma el borde). */
-export const drop = (d, dx = 0.6, dy = 1.8, o = 0.2) => `<g transform="translate(${dx} ${dy})">${sh(d, o, 'flat')}</g>`;
+// Penumbra: seis copias corridas cada vez más lejos y más tenues (borde suave sin filtros de desenfoque, que costarían
+// un re-rasterizado por frame en los Lukas animados). Pegada al borde es casi la opacidad pedida; luego se desvanece.
+const PENUMBRA = [[0.2, 0.5], [0.45, 0.35], [0.75, 0.28], [1.1, 0.2], [1.5, 0.14], [2, 0.08]];
+/** Sombra proyectada: la misma figura corrida, con borde suave (queda debajo del ítem; solo asoma el borde). */
+export const drop = (d, dx = 0.6, dy = 1.8, o = 0.2) => `<g opacity="${f(o * 1.2 * 100) / 100}">${PENUMBRA.map(([k, a]) => `<path d="${d}" fill="#1B1250" opacity="${a}" transform="translate(${f(dx * k)} ${f(dy * k)})"/>`).join('')}</g>`;
+/**
+ * Sombra que proyecta una pieza ya dibujada (su markup completo, con todo lo que tenga): la silueta exacta corrida hacia
+ * abajo, con penumbra, como máscara alfa sobre un velo índigo. Va en la capa de sombras (recortada al cuerpo), así que
+ * solo se ve justo bajo el borde real del ítem: el ala del sombrero, la banda de la gorra, la base de los cuernos.
+ */
+export function castShadow(markup, id, { dx = 0.25, dy = 2.2, o = 0.4 } = {}) {
+  // La copia solo aporta forma: sin definiciones repetidas (usa los degradados y recortes del original) ni animación
+  const copy = markup.replace(/<(linearGradient|radialGradient|clipPath|mask|filter)\b[\s\S]*?<\/\1>/g, '').replace(/\s(?:data-a|data-o|data-p|id)="[^"]*"/g, '');
+  const layers = PENUMBRA.map(([k, a]) => `<g transform="translate(${f(dx * k)} ${f(dy * k)})" opacity="${a}">${copy}</g>`).join('');
+  return `<mask id="${id}cs" maskUnits="userSpaceOnUse" x="-80" y="-80" width="280" height="280" style="mask-type:alpha">${layers}</mask><rect x="-40" y="-40" width="200" height="200" fill="#1B1250" opacity="${f(o * 1.2 * 100) / 100}" mask="url(#${id}cs)"/>`;
+}
 export const line = (d, color, w, o = 1, extra = '') => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" opacity="${o}"${extra}/>`;
 export const fill = (d, paint, extra = '') => `<path d="${d}" fill="${paint}"${extra}/>`;
 /** Contenido recortado por una figura. */

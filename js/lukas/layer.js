@@ -7,6 +7,7 @@
 // Lo usan: el motor SVG (attachEngine, todas las <lukas-orb>), el orbe del Inicio (hero-look.js) y las miniaturas (lookSvg).
 import { SLOTS, isClassic } from './store.js';
 import { BY_ID, colorOf, shades, describe } from './catalog.js';
+import { castShadow } from './items/kit.js';
 import { clamp, spring as springCurve, eyePoints } from '../ui/face-geometry.js';
 import { contourPath, eyePath, mouthPath, ORB_COLORS, REST_ALPHA, prefersReducedMotion } from '../ui/lukas-orb.js';
 
@@ -82,17 +83,20 @@ function pieces(item, v, mini, idBase) {
   const p = item.piezas;
   const skin = SKIN_SLOTS.has(item.slot);
   const add = (capa, fn, key, marco = item.marco, shift = item.slot) => {
-    if (!fn) return;
+    if (!fn) return '';
     const id = `${idBase}${key}`;
     const body = fn(helpers(id, mini, v));
     if (body) out.push({ capa, marco, shift, markup: varsToStyle(`<defs>${gradDefs(id)}</defs>${body}`) });
+    return body;
   };
   add('atras', p.atras, 'a');
-  if (!mini) add('sombra', p.sombra, 's');
+  if (!mini && p.sombra !== 'auto') add('sombra', p.sombra, 's');
   add('piel', p.piel, 'p');
   add('piel', p.mascara, 'k', 'cara', 'gafas');
-  add(skin ? 'piel' : 'adelante', p.adelante, 'f');
+  const front = add(skin ? 'piel' : 'adelante', p.adelante, 'f');
   add('adelante', p.encima, 'e');
+  // 'auto': la sombra la proyecta la silueta real de la pieza delantera (mismo marco y desplazamiento que ella)
+  if (!mini && p.sombra === 'auto' && front) add('sombra', () => castShadow(front, `${idBase}s`), 's');
   return out;
 }
 
