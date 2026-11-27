@@ -1,9 +1,11 @@
 {
-  "version": "1.19.1",
-  "date": "2026-11-25",
+  "version": "1.20.0",
+  "date": "2026-11-27",
   "notes": [
-    "Los sombreros de Lukas ahora se ven de una sola pieza: la cabeza ya no asoma por el ala",
-    "Las gorras tienen la visera unida al casquete, sin huecos",
-    "Sombras más suaves y realistas bajo sombreros, gorras, cabello y gafas, pegadas a cada accesorio"
+    "Reportes renovados: ahora se organizan en Resumen, Gastos, Ingresos, Hábitos y Compromisos",
+    "Nuevo: tus ingresos por categoría, para ver de dónde viene tu plata y qué tan diversificada está",
+    "Gráficas interactivas: toca la dona, las barras o el calendario para ver cada detalle",
+    "Tu puntaje de salud financiera y consejos que se ajustan a tus movimientos",
+    "Descubre tus hábitos: tamaño de tus compras y los días y horas en que más gastas"
   ]
 }

@@ -121,7 +121,7 @@ try {
   const projTotal = num(text('[data-proj-total]'));
   check('KPI "Proyección del mes" tocable, ≥ lo gastado + el gimnasio por cobrar', projBtn && projTotal >= monthSpent + 90000, `${projTotal} vs ${monthSpent + 90000}`);
   check('debajo muestra el rango probable', / – /.test(text('[data-proj-sub]')), text('[data-proj-sub]'));
-  check('promedio diario dice en cuántos días', /en \d+ días?/.test(text('.kpi:nth-child(5)')), text('.kpi:nth-child(5)'));
+  check('promedio diario dice en cuántos días', /Promedio diario.*en \d+ días?/.test(text('.kpi:nth-child(1)')), text('.kpi:nth-child(1)'));
   const cum = charts().find((c) => c.canvas.dataset.chart === 'cumulative');
   const pds = cum?.config.data.datasets.find((d) => d.label === 'Proyección');
   check('gasto acumulado: línea de proyección que termina en el total', pds && pds.data.at(-1) === projTotal && pds.data.filter((v) => v != null).length >= 1, `${pds?.data.at(-1)} vs ${projTotal}`);
@@ -180,8 +180,11 @@ try {
     check('"Movimientos de hoy": los 4 del día (incluye la transferencia), del más reciente al más antiguo', /Movimientos de hoy/.test(text('.day-moves .section-title')) && rows.map((r) => r.dataset.tx).join(',') === 'h3,h2,h1,h0', rows.map((r) => r.dataset.tx).join(','));
 
     // ── Gráficas ──
-    const donut = charts().find((c) => c.canvas.dataset.chart === 'donut');
-    check('dona de categorías del día (Mercado, Comida)', donut && donut.config.data.labels.join(',') === 'Mercado,Comida', donut?.config.data.labels.join(','));
+    const segs = screen.querySelectorAll('[data-donut="cat-expense"] .dn-seg');
+    const names = [...screen.querySelectorAll('[data-cat-card="expense"] .lg-name')].map((x) => x.textContent.trim());
+    check('dona de categorías del día (Mercado, Comida)', segs.length === 2 && names.join(',') === 'Mercado,Comida', names.join(','));
+    check('y la de ingresos del día (Ventas)', [...screen.querySelectorAll('[data-cat-card="income"] .lg-name')].map((x) => x.textContent.trim()).join(',') === 'Ventas');
+    check('sin pestañas en la vista de un día', screen.querySelector('.rep-tabs').hidden);
     const wk = weekChart();
     check('últimos 7 días: 7 barras terminando en "Hoy"', wk && wk.config.data.labels.length === 7 && wk.config.data.labels[6][0] === 'Hoy' && wk.config.data.labels[6][1] === String(Number(T.slice(8))), JSON.stringify(wk?.config.data.labels));
     check('gastos por día de la semana correctos', wk?.config.data.datasets[1].data.join(',') === '0,40000,40000,40000,40000,100000,80000', wk?.config.data.datasets[1].data.join(','));
@@ -231,7 +234,10 @@ try {
     screen.querySelector('[data-seg="period"] [data-value="week"]').click();
     await until(() => lastReport() && daysBetween(lastReport().p_from, lastReport().p_to) === 6);
     await settled(); await wait(1200); finish();
-    check('"Semana" pide 7 días y muestra la vista de siempre (tasa de ahorro, acumulado, calendario)', /Tasa de ahorro/.test(text('.kpis')) && screen.querySelector('[data-chart="cumulative"]') && screen.querySelector('.heat') && !screen.querySelector('.day-moves') && screen.querySelector('[data-day-pick]').hidden && screen.querySelector('.period-today').hidden, JSON.stringify(lastReport()));
+    check('"Semana" pide 7 días y muestra el resumen (balance con ahorro, acumulado) y las pestañas', /ahorro/.test(text('.rep-hero')) && screen.querySelector('[data-chart="cumulative"]') && !screen.querySelector('.rep-tabs').hidden && !screen.querySelector('.day-moves') && screen.querySelector('[data-day-pick]').hidden && screen.querySelector('.period-today').hidden, JSON.stringify(lastReport()));
+    screen.querySelector('[data-tab="expense"]').click();
+    await until(() => screen.querySelector('[data-panel="expense"] .heat'));
+    check('el calendario de gasto está en la pestaña Gastos', screen.querySelector('[data-panel="expense"] .heat'));
     unmount?.();
     done();
   }

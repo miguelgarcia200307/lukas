@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ui-test-budget" content="40000">
+<title>Prueba · Reportes por pestañas</title>
+<script type="importmap">{ "imports": {
+  "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/+esm": "./fixtures/supabase-stub.js",
+  "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/+esm": "./fixtures/chart-stub.js"
+} }</script>
+<link rel="stylesheet" href="../../css/tokens.css"><link rel="stylesheet" href="../../css/base.css">
+<link rel="stylesheet" href="../../css/components.css"><link rel="stylesheet" href="../../css/views.css"><link rel="stylesheet" href="../../css/animations.css">
+<style>#app { position: relative; height: 844px; width: 390px; overflow: hidden; } #results { display: none; }</style>
+</head><body><div id="app"><main id="view"><section class="screen" id="scr"></section></main></div><div id="toast-root"></div><pre id="results"></pre>
+<script type="module">
+// Reportes por pestañas (la corre scripts/ui-tests/run.mjs) sobre el mes anterior completo: Resumen (balance, salud
+// financiera, indicadores, insights tocables, flujo, 12 meses con Flujo/Balance), Gastos (dona interactiva con
+// subcategorías, presupuestos, cambios, medio de pago, más grandes, calendario), Ingresos por categoría (con su
+// detalle), Hábitos (tamaños, días, horas) y Compromisos. Deslizar cambia de pestaña y la pestaña se recuerda.
+// ?shot=summary|expense|income|habits|commitments|sheet deja la pantalla quieta para capturas.
+const results = [];
+const check = (name, ok, extra = '') => results.push({ name, ok: !!ok, extra: String(extra) });
+const done = () => { document.getElementById('results').textContent = 'RESULTS:' + JSON.stringify(results); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 5000) => { for (let t = 0; t < ms; t += 50) { if (f()) return true; await wait(50); } return false; };
+const shot = new URLSearchParams(location.search).get('shot');
+if (shot) document.getElementById('app').style.height = `${Number(new URLSearchParams(location.search).get('h')) || 844}px`;
+window.addEventListener('error', (e) => { check('sin errores de JS', false, e.message); done(); });
+try {
+  window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+  localStorage.removeItem('lukas-privacy');
+  localStorage.setItem('lukas-reports-ui', JSON.stringify({ period: 'month', tab: 'summary' }));
+  const { todayISO, addDays, addMonths, startOfMonth, endOfMonth, daysBetween } = await import('../../js/utils/dates.js');
+  const T = todayISO();
+  const PM = addMonths(startOfMonth(T), -1); // mes anterior completo
+  const PE = endOfMonth(PM);
+  const PP = addMonths(PM, -1);              // el de antes (comparación)
+  const at = (date, h) => `${date}T${String(h).padStart(2, '0')}:00:00-05:00`;
+  const CATS = [
+    { id: 'sueldo', name: 'Sueldo', kind: 'income', icon: 'briefcase', color: '#12875A' },
+    { id: 'freelance', name: 'Freelance', kind: 'income', icon: 'laptop', color: '#2FB3A6' },
+    { id: 'ventas', name: 'Ventas', kind: 'income', icon: 'tag', color: '#3D8BE0' },
+    { id: 'comida', name: 'Comida', kind: 'expense', icon: 'utensils', color: '#E5527A' },
+    { id: 'rest', name: 'Restaurantes', kind: 'expense', icon: 'utensils', color: '#F08A4B', parent_id: 'comida' },
+    { id: 'mercado', name: 'Mercado', kind: 'expense', icon: 'cart', color: '#3FA672' },
+    { id: 'transporte', name: 'Transporte', kind: 'expense', icon: 'bus', color: '#3D8BE0' },
+    { id: 'hogar', name: 'Hogar', kind: 'expense', icon: 'home', color: '#A65BE0' },
+    { id: 'salud', name: 'Salud', kind: 'expense', icon: 'heart', color: '#E0606B' },
+    { id: 'ocio', name: 'Entretenimiento', kind: 'expense', icon: 'music', color: '#E6B422' },
+    { id: 'ropa', name: 'Ropa', kind: 'expense', icon: 'shirt', color: '#B9855A' },
+    { id: 'mascotas', name: 'Mascotas', kind: 'expense', icon: 'paw', color: '#6B7280' },
+  ];
+  let n = 0;
+  const TXS = [];
+  const push = (type, amount, d, h, category_id, description, extra = {}) => TXS.push({ id: `t${++n}`, type, amount, occurred_at: at(d, h), category_id, description, account_id: 'nequi', ...extra });
+  for (const [m, k] of [[PM, 1], [PP, 0.8]]) {
+    const end = endOfMonth(m);
+    push('income', 4200000, m, 8, 'sueldo', 'Sueldo', { account_id: 'banco' });
+    push('income', k === 1 ? 900000 : 400000, addDays(m, 14), 10, 'freelance', 'Proyecto web');
+    if (k === 1) push('income', 150000, addDays(m, 20), 16, 'ventas', 'Venta audífonos');
+    push('expense', 1300000, addDays(m, 2), 9, 'hogar', 'Arriendo', { account_id: 'banco' });
+    for (let d = m; d <= end; d = addDays(d, 1)) {
+      const day = Number(d.slice(8));
+      if (day % 2) push('expense', 6000 + (day % 3) * 1000, d, 7, 'comida', 'Tinto');
+      if (day % 3 === 0) push('expense', Math.round(32000 * k), d, 13, 'rest', 'Almuerzo');
+      if (day % 7 === 5) push('expense', Math.round(230000 * k), d, 18, 'mercado', 'D1', { card_id: 'visa', account_id: null });
+      if (day % 4 === 1) push('expense', 12000, d, 19, 'transporte', 'Uber');
+    }
+    push('expense', 95000, addDays(m, 9), 15, 'salud', 'Farmacia');
+    push('expense', k === 1 ? 180000 : 60000, addDays(m, 17), 21, 'ocio', 'Cine y comida', { card_id: 'visa', account_id: null });
+    push('expense', 240000, addDays(m, 22), 17, 'ropa', 'Zapatos', { card_id: 'visa', account_id: null });
+    push('expense', 70000, addDays(m, 25), 11, 'mascotas', 'Concentrado');
+    push('transfer', 500000, addDays(m, 3), 10, null, '', { to_account_id: 'ahorros' });
+  }
+  const day = (t) => t.occurred_at.slice(0, 10);
+  const sum = (rows, type) => rows.filter((t) => t.type === type).reduce((s, t) => s + t.amount, 0);
+  const top = (id) => { const c = CATS.find((x) => x.id === id); return c?.parent_id ?? c?.id ?? null; };
+  const rpcs = [];
+  window.__rpc = (fn, a) => {
+    rpcs.push([fn, a]);
+    if (fn !== 'report_data') return null;
+    const len = daysBetween(a.p_from, a.p_to) + 1;
+    const pf = addDays(a.p_from, -len), pt = addDays(a.p_from, -1);
+    const cur = TXS.filter((t) => day(t) >= a.p_from && day(t) <= a.p_to);
+    const prev = TXS.filter((t) => day(t) >= pf && day(t) <= pt);
+    const group = (rows, kind) => CATS.filter((c) => c.kind === kind && !c.parent_id).map((c) => {
+      const r = rows.filter((t) => t.type === kind && top(t.category_id) === c.id);
+      return { id: c.id, name: c.name, color: c.color, icon: c.icon, total: sum(r, kind), count: r.length, prev_total: sum(prev.filter((t) => top(t.category_id) === c.id), kind) };
+    }).filter((c) => c.count).sort((x, y) => y.total - x.total);
+    const small = cur.filter((t) => t.type === 'expense' && t.amount <= 20000);
+    const months = Array.from({ length: 12 }, (_, i) => addMonths(startOfMonth(a.p_to), i - 11));
+    return {
+      from: a.p_from, to: a.p_to, days: len,
+      income: sum(cur, 'income'), expense: sum(cur, 'expense'), expense_count: cur.filter((t) => t.type === 'expense').length,
+      prev_income: sum(prev, 'income'), prev_expense: sum(prev, 'expense'),
+      by_category: group(cur, 'expense'), income_by_category: group(cur, 'income').map(({ id, name, color, total }) => ({ id, name, color, total })),
+      by_day: Array.from({ length: len }, (_, i) => { const d = addDays(a.p_from, i); const r = cur.filter((t) => day(t) === d); return { d, expense: sum(r, 'expense'), income: sum(r, 'income') }; }),
+      monthly: months.map((m) => { const r = TXS.filter((t) => day(t).slice(0, 7) === m.slice(0, 7)); return { m, income: sum(r, 'income'), expense: sum(r, 'expense') }; }),
+      top_descriptions: [{ name: 'Tinto', count: 16, total: 110000 }, { name: 'Almuerzo', count: 10, total: 320000 }, { name: 'Uber', count: 8, total: 96000 }],
+      ant: { count: small.length, total: small.reduce((s, t) => s + t.amount, 0), threshold: 20000, top: [{ name: 'Tinto', count: 16, total: 110000 }, { name: 'Uber', count: 8, total: 96000 }] },
+      cards: [{ id: 'visa', name: 'Visa Oro', color: '#1D1D1B', debt: 1850000, limit: 2500000, usage_pct: 74, history: months.slice(-6).map((m, i) => ({ m, debt: 900000 + i * 190000 })) }],
+      debts: [{ id: 'moto', name: 'Crédito moto', balance: 5400000, monthly_payment: 450000, history: months.slice(-6).map((m, i) => ({ m, balance: 7650000 - i * 450000 })) }],
+      subscriptions: { monthly: 89900, yearly: 1078800, items: [{ name: 'Netflix', monthly: 44900, color: '#E0606B' }, { name: 'Spotify', monthly: 26900, color: '#3FA672' }, { name: 'iCloud', monthly: 18100, color: '#3D8BE0' }] },
+      daily_limit: 0, monthly_budget: 3000000,
+    };
+  };
+  const lists = [];
+  const chain = (table, calls = []) => new Proxy({}, { get: (t, k) => (k === 'then'
+    ? (res) => {
+      const arg = (m) => calls.find(([nm]) => nm === m)?.[1];
+      if (table === 'transactions') {
+        const gte = arg('gte')?.[1], lt = arg('lt')?.[1];
+        const [a, b] = arg('range') ?? [0, 59];
+        lists.push([gte, lt, arg('select')?.[0]]);
+        const rows = TXS.filter((t) => (!gte || Date.parse(t.occurred_at) >= Date.parse(gte)) && (!lt || Date.parse(t.occurred_at) < Date.parse(lt)))
+          .sort((x, y) => Date.parse(x.occurred_at) - Date.parse(y.occurred_at)).slice(a, b + 1).map((t) => ({ created_at: t.occurred_at, ...t }));
+        res({ data: rows, error: null }); return;
+      }
+      res({ data: [], error: null });
+    }
+    : (...a) => chain(table, [...calls, [k, a]])) });
+  window.__from = (table) => chain(table);
+
+  const { state } = await import('../../js/state.js');
+  state.categories = CATS;
+  state.accounts = [{ id: 'nequi', name: 'Nequi', type: 'wallet', color: '#A65BE0', archived: false }, { id: 'banco', name: 'Bancolombia', type: 'bank', color: '#E6B422', archived: false }, { id: 'ahorros', name: 'Ahorros', type: 'savings', color: '#3FA672', archived: false }];
+  state.cards = [{ id: 'visa', name: 'Visa Oro', color: '#1D1D1B' }];
+  state.budgets = [{ id: 'b0', category_id: null, period: 'monthly', amount: 3000000 }, { id: 'b1', category_id: 'mercado', period: 'monthly', amount: 900000 }, { id: 'b2', category_id: 'comida', period: 'monthly', amount: 400000 }];
+  state.profile = { default_account_id: 'nequi', daily_limit: 0, notification_prefs: {} };
+  state.subscriptions = [];
+
+  const screen = document.getElementById('scr');
+  const { mount, TABS } = await import('../../js/views/reports.js');
+  let unmount = mount(screen);
+  const text = (s, root = screen) => root.querySelector(s)?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+  const finish = () => document.getAnimations().forEach((a) => { try { a.finish(); } catch { /* infinita */ } });
+  const lastReport = () => rpcs.filter(([f]) => f === 'report_data').at(-1)?.[1];
+  const charts = () => (window.__charts ?? []).filter((c) => !c.destroyed);
+  const chart = (name) => charts().find((c) => c.canvas.dataset.chart === name);
+  const panel = () => screen.querySelector('.rep-panel')?.dataset.panel;
+  const sc = screen.querySelector('.scroller');
+  // Geometría real (lo que se ve): ningún elemento pasa del borde de la pantalla y el contenido no se desplaza de lado.
+  // (scrollWidth no sirve aquí: Chrome sin ventana lo deja viejo tras las animaciones de entrada)
+  const noOverflow = (label) => {
+    const edge = screen.getBoundingClientRect().right;
+    const wide = [...screen.querySelectorAll('.rep-body *, .rep-tabs')].filter((el) => el.getBoundingClientRect().right > edge + 1);
+    check(`${label}: nada se sale a 390 px`, sc.scrollLeft === 0 && !wide.length, wide.slice(0, 4).map((e) => `${e.tagName}.${e.getAttribute('class')}[${Math.round(e.getBoundingClientRect().right)}] ${e.textContent.trim().slice(0, 30)}`).join(' ; '));
+  };
+  const clipped = (sel) => [...screen.querySelectorAll(sel)].filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent.trim());
+  const ready = () => until(() => !screen.querySelector('.rep-body lukas-loader') && screen.querySelector('.rep-panel'));
+  const go = async (tab) => { screen.querySelector(`[data-tab="${tab}"]`).click(); await until(() => panel() === tab); await wait(1300); finish(); await wait(100); };
+  const stop = async () => { sc.scrollTop = 0; await wait(900); finish(); check('captura', true); done(); await new Promise(() => {}); };
+
+  await ready();
+  screen.querySelector('[data-nav="-1"]').click();
+  await until(() => lastReport()?.p_from === PM);
+  await ready(); await wait(1300); finish();
+
+  // ── Carga ──
+  check('pide el mes anterior completo y los movimientos desde su periodo anterior, con categoría/cuenta/tarjeta',
+    lastReport()?.p_to === PE && lists.some(([g, , cols]) => g?.startsWith(addDays(PM, -(daysBetween(PM, PE) + 1))) && /category_id/.test(cols) && /card_id/.test(cols)), JSON.stringify(lists.at(-1)));
+  const tabs = [...screen.querySelectorAll('.rep-tab')];
+  check('5 pestañas: Resumen · Gastos · Ingresos · Hábitos · Compromisos', tabs.map((b) => b.textContent.trim()).join(',') === TABS.map((t) => t.label).join(','), tabs.map((b) => b.textContent.trim()).join(','));
+  const pill = screen.querySelector('.rep-tab-pill');
+  check('la píldora marca la pestaña activa', pill.offsetWidth === tabs[0].offsetWidth && Math.abs(pill.getBoundingClientRect().left - tabs[0].getBoundingClientRect().left) < 2, `${pill.offsetWidth} vs ${tabs[0].offsetWidth}`);
+  check('las pestañas quedan fijas arriba al hacer scroll', getComputedStyle(screen.querySelector('.rep-tabs')).position === 'sticky');
+
+  // ── Resumen ──
+  const cur = TXS.filter((t) => day(t) >= PM && day(t) <= PE);
+  const inc = sum(cur, 'income'), exp = sum(cur, 'expense');
+  const fmt = (v) => `$${Math.abs(v).toLocaleString('es-CO')}`;
+  check('balance del mes con signo y en verde', text('.rh-amount') === `+${fmt(inc - exp)}` && screen.querySelector('.rh-amount').classList.contains('good'), `${text('.rh-amount')} vs +${fmt(inc - exp)}`);
+  check('tasa de ahorro en el anillo', new RegExp(`^${Math.round(((inc - exp) / inc) * 100)}% ?ahorro`).test(text('.rh-rate')), text('.rh-rate'));
+  check('Entró / Salió con sus totales', text('.rh-flow.in b') === fmt(inc) && text('.rh-flow.out b') === fmt(exp), `${text('.rh-flow.in b')} / ${text('.rh-flow.out b')}`);
+  const ins = [...screen.querySelectorAll('.insights .insight')];
+  check('insights priorizados (máx. 6), varios llevan a su pestaña', ins.length >= 3 && ins.length <= 6 && screen.querySelector('.insight[data-go-tab]'), ins.map((x) => x.textContent.trim()).join(' | '));
+  check('insight: la Visa va alta de cupo', ins.some((x) => /Visa Oro va en el 74% del cupo/.test(x.textContent)), ins.map((x) => x.textContent.trim()).join(' | '));
+  check('salud financiera con puntaje 0–100 y factores', /^\d{1,3}$/.test(text('.vz-gauge-center b')) && screen.querySelectorAll('.sc-f').length >= 3, `${text('.vz-gauge-center b')} · ${screen.querySelectorAll('.sc-f').length}`);
+  check('indicadores: promedio diario, gasto por compra, día más caro, días sin gastos, presupuesto', ['Promedio diario', 'Gasto por compra', 'Día más caro', 'Días sin gastos', 'Presupuesto'].every((k) => text('.kpis').includes(k)), text('.kpis'));
+  check('ningún indicador se corta', !clipped('.kpi b, .rh-flow b').length, clipped('.kpi b, .rh-flow b').join(' | '));
+  const flow = chart('flow');
+  check('flujo de caja por día del mes con ingresos y gastos', flow && flow.config.data.labels.length === daysBetween(PM, PE) + 1 && flow.config.data.datasets.map((d) => d.label).join(',') === 'Ingresos,Gastos'
+    && flow.config.data.datasets[1].data.reduce((s, v) => s + v, 0) === exp, flow?.config.data.labels.length);
+  check('12 meses: flujo con el mes del periodo resaltado', chart('monthly')?.config.data.datasets.length === 2);
+  noOverflow('Resumen');
+  if (shot === 'summary') await stop();
+  screen.querySelector('[data-trend-mode="net"]').click();
+  await until(() => chart('monthly')?.config.data.datasets[0].label === 'Balance');
+  check('el interruptor "Balance" redibuja los 12 meses como balance', chart('monthly')?.config.data.datasets.length === 1 && /al mes/.test(text('[data-trend-note]')), text('[data-trend-note]'));
+
+  // ── Gastos ──
+  await go('expense');
+  check('la pestaña se recuerda', JSON.parse(localStorage.getItem('lukas-reports-ui')).tab === 'expense');
+  const legend = [...screen.querySelectorAll('[data-cat-card="expense"] .legend-row')];
+  const segs = screen.querySelectorAll('[data-donut="cat-expense"] .dn-seg');
+  check('dona con 7 porciones máximo ("Otras" agrupa el resto) y lista con las 8 categorías', segs.length === 7 && legend.length === 8, `${segs.length} / ${legend.length}`);
+  check('Restaurantes (subcategoría) suma dentro de Comida', legend.some((r) => /Comida/.test(r.textContent)) && !legend.some((r) => /Restaurantes/.test(r.textContent)));
+  check('la lista muestra 6 y "Ver las 8 categorías"', legend.filter((r) => r.offsetParent).length === 6 && /Ver las 8/.test(text('[data-lg-more]')));
+  screen.querySelector('[data-lg-more]').click();
+  check('… que despliega todas', legend.filter((r) => r.offsetParent).length === 8);
+  segs[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  const first = legend[0].querySelector('.lg-name').textContent;
+  check('tocar una porción la resalta y el centro muestra su nombre, monto y cambio', segs[0].classList.contains('on') && text('.dn-label') === first && /%/.test(text('.dn-sub')) && legend[1].classList.contains('dim'), `${text('.dn-label')} · ${text('.dn-sub')}`);
+  segs[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  check('tocarla otra vez vuelve al total', !segs[0].classList.contains('on') && text('.dn-label') === 'Gastos');
+  check('cambios por categoría frente al mes anterior (Entretenimiento subió)', /Entretenimiento/.test(text('.vz-div')) && screen.querySelector('.vz-div-row.bad'), text('.vz-div').slice(0, 120));
+  check('presupuestos del mes: total y por categoría', /Total/.test(text('.meters')) && /Mercado/.test(text('.meters')) && /Comida/.test(text('.meters')), text('.meters').slice(0, 160));
+  check('¿Con qué pagaste? reparte entre Nequi, Bancolombia y Visa Oro', ['Nequi', 'Bancolombia', 'Visa Oro'].every((k) => text('.vz-legend').includes(k)), text('.vz-legend'));
+  check('compras más grandes: la primera es el arriendo', /Arriendo/.test(text('.list-card .list-row')), text('.list-card .list-row'));
+  check('calendario con días tocables', screen.querySelectorAll('.heat .hc[data-day]').length === daysBetween(PM, PE) + 1);
+  const divRow = screen.querySelector('.vz-div-row');
+  divRow.click();
+  check('tocar un cambio muestra el tooltip con antes → ahora', document.querySelector('.vz-tip') && /→/.test(document.querySelector('.vz-tip').textContent), document.querySelector('.vz-tip')?.textContent);
+  noOverflow('Gastos');
+  if (shot === 'expense') await stop();
+
+  // Detalle de una categoría de gasto
+  legend.find((r) => /Comida/.test(r.textContent)).click();
+  await until(() => document.querySelector('.cat-sheet .cd-list .list-row'));
+  await wait(600); finish();
+  const sheet = document.querySelector('.cat-sheet');
+  const comida = cur.filter((t) => t.type === 'expense' && (t.category_id === 'comida' || t.category_id === 'rest'));
+  check('detalle de Comida: total, subcategorías (Restaurantes) y todos sus movimientos', text('.cat-detail-total', sheet) === fmt(comida.reduce((s, t) => s + t.amount, 0)) && /Restaurantes/.test(text('.cd-extra', sheet))
+    && sheet.querySelectorAll('.cd-list .list-row').length === comida.length, `${text('.cat-detail-total', sheet)} · ${sheet.querySelectorAll('.cd-list .list-row').length}/${comida.length}`);
+  check('… con el día a día y dónde (Tinto, Almuerzo)', sheet.querySelectorAll('.cd-extra .vz-col').length === daysBetween(PM, PE) + 1 && /Tinto/.test(text('.cd-extra', sheet)));
+  check('el detalle no se desborda', sheet.scrollWidth <= sheet.clientWidth + 1);
+  if (shot === 'sheet') { await wait(600); finish(); check('captura', true); done(); await new Promise(() => {}); }
+  (await import('../../js/ui/sheet.js')).closeAllSheets();
+  await wait(450);
+
+  // ── Ingresos ──
+  await go('income');
+  const incRows = [...screen.querySelectorAll('[data-cat-card="income"] .legend-row')];
+  check('INGRESOS POR CATEGORÍA: Sueldo, Freelance y Ventas con sus montos', incRows.map((r) => r.querySelector('.lg-name').textContent).join(',') === 'Sueldo,Freelance,Ventas'
+    && incRows[0].querySelector('.lg-right .num').textContent === '$4.200.000', incRows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  check('cada fuente con su participación y cambio (Freelance ▲ 125%, Ventas nuevo)', /▲ 125%/.test(incRows[1].textContent) && /nuevo/.test(incRows[2].textContent), incRows.map((r) => text('.d-chip', r)).join(','));
+  check('cifras: te entró, número de ingresos y fuente principal', text('.stat-strip').includes(fmt(inc)) && /Principal ?\d+% ?Sueldo/.test(text('.stat-strip')), text('.stat-strip'));
+  check('diversificación de ingresos y a qué cuenta entró', /fuente principal/.test(text('[data-panel="income"]')) && /Bancolombia/.test(text('.vz-legend')), text('.vz-legend'));
+  check('tendencia de ingresos de 12 meses con promedio', chart('income-trend')?.config.data.datasets.map((d) => d.label).join(',') === 'Ingresos,Promedio');
+  noOverflow('Ingresos');
+  if (shot === 'income') await stop();
+  incRows[1].click();
+  await until(() => document.querySelector('.cat-sheet .cd-list .list-row'));
+  check('el detalle de un ingreso lista sus movimientos (Proyecto web)', /Proyecto web/.test(text('.cat-sheet .cd-list', document)) && /▲ 125%/.test(text('.cd-stats', document)), text('.cd-stats', document));
+  (await import('../../js/ui/sheet.js')).closeAllSheets();
+  await wait(450);
+
+  // ── Deslizar para cambiar de pestaña ──
+  const body = screen.querySelector('.rep-body');
+  const swipe = (dx) => {
+    const tgt = body.querySelector('.stat-strip') ?? body;
+    const r = tgt.getBoundingClientRect();
+    const t0 = new Touch({ identifier: 1, target: tgt, clientX: r.left + 200, clientY: r.top + 10 });
+    const t1 = new Touch({ identifier: 1, target: tgt, clientX: r.left + 200 + dx, clientY: r.top + 14 });
+    tgt.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t0], changedTouches: [t0] }));
+    tgt.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [], changedTouches: [t1] }));
+  };
+  swipe(-140);
+  await until(() => panel() === 'habits');
+  check('deslizar a la izquierda pasa a Hábitos', panel() === 'habits' && screen.querySelector('.rep-tab.active').dataset.tab === 'habits');
+  await wait(1300); finish();
+
+  // ── Hábitos ──
+  check('gastos hormiga con participación y ritmo al año', /de lo que gastaste/.test(text('.ant-share')) && /al año/.test(text('.ant-share')), text('.ant-share'));
+  check('tamaño de compras: 6 tramos de la más pequeña a la más grande', [...screen.querySelectorAll('.size-row .size-l')].map((x) => x.textContent).join('|') === 'Hasta $10 mil|$10 a $20 mil|$20 a $50 mil|$50 a $100 mil|$100 a $500 mil|Más de $500 mil');
+  const cols = [...screen.querySelectorAll('.vz-cols .vz-col')];
+  check('por día de la semana: 7 columnas con el día de más gasto resaltado', cols.length === 7 && cols.filter((c) => c.classList.contains('hi')).length === 1);
+  cols[0].click();
+  check('tocar una columna muestra su promedio', /Los lunes/.test(document.querySelector('.vz-tip')?.textContent ?? ''), document.querySelector('.vz-tip')?.textContent);
+  check('momento del día: 4 franjas', screen.querySelectorAll('.dp-tile').length === 4 && screen.querySelectorAll('.dp-tile.hi').length === 1);
+  noOverflow('Hábitos');
+  if (shot === 'habits') await stop();
+
+  // ── Compromisos ──
+  await go('commitments');
+  check('cifras de tarjetas, créditos y suscripciones', /\$1\.850\.000/.test(text('.stat-strip')) && /\$5\.400\.000/.test(text('.stat-strip')) && /\$89\.900/.test(text('.stat-strip')), text('.stat-strip'));
+  check('pagos fijos frente a los ingresos del mes', /\$539\.900/.test(text('.fixed-line')), text('.fixed-line'));
+  check('uso de cupo con alerta (74% · alto)', screen.querySelector('.meter-row .vz-track.meter.bad') && /74% del cupo/.test(text('.meters')), text('.meters'));
+  check('evolución de tarjetas y créditos', chart('cards') && chart('debts'));
+  noOverflow('Compromisos');
+  if (shot === 'commitments') await stop();
+
+  // ── Volver a entrar: recuerda la pestaña ──
+  unmount?.(); screen.innerHTML = '';
+  unmount = mount(screen);
+  await ready(); await wait(300);
+  check('al volver a Reportes abre en la última pestaña', panel() === 'commitments' && screen.querySelector('.rep-tab.active').dataset.tab === 'commitments');
+
+  // ── Un periodo sin ingresos: estado vacío en Ingresos ──
+  TXS.splice(0, TXS.length, ...TXS.filter((t) => t.type !== 'income'));
+  const before = rpcs.length;
+  (await import('../../js/state.js')).emitChanged('transactions');
+  await until(() => rpcs.length > before);
+  await ready(); await wait(300);
+  await go('income');
+  check('sin ingresos: estado vacío con invitación a registrarlos', /Sin ingresos en este periodo/.test(text('.rep-body')), text('.rep-body').slice(0, 80));
+  await go('summary');
+  check('y el resumen avisa que no hay ingresos registrados', /no registraste ingresos/.test(text('.insights')), text('.insights').slice(0, 200));
+  unmount?.();
+  done();
+} catch (err) {
+  check('la prueba terminó sin excepciones', false, `${err.message}\n${err.stack}`);
+  done();
+}
+</script></body></html>
